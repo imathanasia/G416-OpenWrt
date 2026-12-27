@@ -8,7 +8,7 @@ sets UCI at first boot; `/tmp/sysupgrade.tgz` on the router can override
 
 LAN is permanently 192.168.1.1/24; lab access from pve via `enx00e04c682d12` `192.168.1.2/32` + host route `192.168.1.1/32`.
 Preview: `http://<tailnet-ip>:8091` (WebUI), `http://<tailnet-ip>:7681` (ttyd).
-Baked LAN default is `192.168.1.1/24` (D664) — do NOT add `192.168.1.2/24`
+Baked LAN default is `192.168.1.1/24` — do NOT add `192.168.1.2/24`
 to the pve USB LAN; `192.168.1.1` is the home gateway on `vmbr0`.
 
 | What to change | File(s) to edit | Quick test (live, no rebuild) | Undo |

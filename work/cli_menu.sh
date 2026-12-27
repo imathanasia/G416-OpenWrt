@@ -102,7 +102,7 @@ uart_menu() {
     case "$ans" in
       1) show_examples "UART watcher (example commands)" \
         "work/uart_watch_g416.sh" \
-        "tail -f /home/agent/g416-uart/*.log" ;;
+        "tail -f /var/log/syslog" ;;
       2) show_examples "Catch U-Boot / RAM boot (example commands)" \
         "work/catch_openwrt.sh" \
         "work/catch_openwrt_strict.sh" \

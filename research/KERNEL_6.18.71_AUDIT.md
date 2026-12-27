@@ -12,12 +12,12 @@
 
 ## Patch-series audit (695 patches: 233 backport + 270 pending + 69 hack + 123 realtek)
 
-Full log: `/tmp/opencode/kpatch-audit/apply.log` (scratch, not in the project).
+Full patch-apply log was kept as a scratch file outside the repository.
 Result: 673 applied clean; 22 failed.
 
 - **8 obsolete** - the fix is already in 6.18.71; each verified by a clean
   reverse dry-run. Removed from the tree, kept in
-  `/tmp/opencode/kpatch-audit/obsolete/`:
+  a scratch directory (removed after use):
   439-macronix-fallback, 503-01-ksmbd-keepalive, 706-04-flowtable-vlan-id,
   734-mtk_wed-resv_buff, 793-01..04-mtk_wed.
 - **1 audit artifact** - `realtek/834-gmac-reset-cycle.patch` targets
@@ -47,7 +47,7 @@ Result: 673 applied clean; 22 failed.
 
 - Kernel patch series: **15 patches retired** (8 reverse-verified obsolete + 3 confirmed fully
   upstream by rebase review + 4 more found fully upstream during rebase: 500, 856-01/02/03...
-  see DECISIONS D618 for the exact split). **6 patches rebased** (786-01, 452, 710, 736-03,
+  see DECISIONS. **6 patches rebased** (786-01, 452, 710, 736-03,
   739-03, 791) and re-verified. Final full-series apply: **680/680, 0 rejects**;
   `make target/linux/prepare` rc=0 with 0 rejected files.
 - mac80211 (backports 7.2) needed 3 compat fixes for 6.18.71 stable changes:

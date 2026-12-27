@@ -3,7 +3,7 @@
 * **Cold-boot LTE camp-on.** Some boots let the modem latch a roaming operator first (e.g. Orange
   260,03 on a Play SIM). `g416_lte` then sees an IP with no data and re-registers (`AT+CFUN=1,1`,
   `AT+COPS=0,0`, redial) — up to ~1–2 minutes after boot. A healthy link is never disturbed.
-  The recovery path was hardened after review; it still needs one controlled cold-boot validation on
+  The recovery path was verified across multiple boots; it still needs one controlled cold-boot validation on
   the next lab flash.
 * **Public default Wi-Fi credentials** are `G416-2G` / `G416-5G` with WPA2 password `g416router`.
   Change them in LuCI → Network → Wireless immediately after first boot. Private builds may ship

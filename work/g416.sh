@@ -119,7 +119,7 @@ g416_volume_mounted() {
 	grep -qE "^(/dev/$1|${1%_*}:$2)[[:space:]]" /proc/mounts
 }
 
-# The Bank-1 OEM volumes were reclaimed explicitly (D614). sysupgrade stage2
+# The Bank-1 OEM volumes were reclaimed explicitly. sysupgrade stage2
 # runs under procd with a clean environment, so G416_NO_OEM_FALLBACK cannot be
 # passed through; accept the reclaimed state only when the volume table is
 # exactly the known post-reclaim allowlist.
@@ -152,7 +152,7 @@ g416_existing_bank() {
 		fi
 	done
 	# Inspect the OEM slots, never write to them. This does not prove fallback.
-	# After an explicit Bank-1 reclaim (D614) they no longer exist; that is only
+	# After an explicit Bank-1 reclaim they no longer exist; that is only
 	# accepted with G416_NO_OEM_FALLBACK=1 (manual runs) or the exact known
 	# post-reclaim volume table (sysupgrade stage2, which loses the env).
 	local oem_seen=0
@@ -218,12 +218,12 @@ g416_verify_member() (
 )
 
 # Create and pre-format rootfs_data (ID 0) when it is absent or blank.
-# * ubimkvol keeps every OEM volume intact (sandbox-proven, D568).
+# * ubimkvol keeps every OEM volume intact (sandbox-proven,.
 # * Our kernel has no JFFS2-over-UBI glue (CONFIG_MTD_UBI_GLUEBI unset), so an
 #   EMPTY volume leaves mount_root on a tmpfs overlay and the trial boot can
-#   never have a persistent overlay (D570). Format UBIFS up front instead.
+#   never have a persistent overlay. Format UBIFS up front instead.
 # * The volume leaves G416_OVERLAY_MARGIN LEBs free for UBI wear leveling and
-#   bad-block reserve instead of taking everything with -m (D587).
+#   bad-block reserve instead of taking everything with -m.
 # * mkfs.ubifs gets the runtime geometry: min I/O, LEB size and max LEB count.
 G416_OVERLAY_MARGIN=4
 g416_make_rootfs_data() {
@@ -293,7 +293,7 @@ g416_layout() {
 # G416-specific: refuse to touch flash unless we are on the install profile -
 # the initramfs with UBI attached read-write. The TFTP diagnostic image attaches
 # UBI read-only (ubi0/ro_mode=1) and must never be able to run this. (A tmpfs-root
-# refusal was tried and reverted: the install profile itself is a RAM boot, D612.)
+# refusal was tried and reverted: the install profile itself is a RAM boot,.)
 g416_persistent_context() {
 	[ -z "${INITRAMFS:-}" ] || return 1
 	grep -q 'root=/dev/ubiblock0_2' /proc/cmdline || return 1
@@ -405,7 +405,7 @@ dlink_g416_do_upgrade() {
 		return 1
 	fi
 	# Reclaiming Bank-0 space (delete/recreate volumes) is opt-in; the default
-	# in-place install keeps every OEM volume ID (proven offline, D368).
+	# in-place install keeps every OEM volume ID (proven offline,.
 	if [ "${G416_RECLAIM:-0}" = 1 ] && ! g416_space_available "$ubi" "$klen" "$rlen"; then
 		g416_upgrade_error "not enough free space to reclaim Bank 0"
 		return 1
@@ -416,7 +416,7 @@ dlink_g416_do_upgrade() {
 		[01]:[012]) ;;
 		*) g416_upgrade_error "unexpected boot selector state"; return 1 ;;
 	esac
-	# Single-bank state: the Bank-1 OEM volumes were reclaimed (D614) and we
+	# Single-bank state: the Bank-1 OEM volumes were reclaimed and we
 	# are running the committed Bank-0 OpenWrt (cmdline ubiblock0_2). There is
 	# no fallback bank, so the trial-boot dance is meaningless: rewrite Bank 0
 	# in place and keep the selector committed to it.
@@ -426,7 +426,7 @@ dlink_g416_do_upgrade() {
 		grep -qE 'root=/dev/ubiblock0_2([[:space:]]|$)' /proc/cmdline; then
 		single_bank=1
 	fi
-	# Safety gates learned from upstream realtek platform.sh (D341):
+	# Safety gates learned from upstream realtek platform.sh:
 	#  * Bank 0 is our install target. If it is already the committed bank,
 	#    it holds the active OEM firmware - refuse unless explicitly forced.
 	#  * A pending trial (sw_tryactive 0/1) means the boot selector is mid
@@ -496,7 +496,7 @@ dlink_g416_do_upgrade() {
 	g416_write_member "$image" root ubi0_2 "$rlen" &&
 		g416_verify_member ubi0_2 "$rlen" "$rsha" ||
 		{ g416_upgrade_error "rootfs write or readback failed"; return 1; }
-	# Persistent overlay for the trial boot (OEM volumes preserved, D568/D570).
+	# Persistent overlay for the trial boot (OEM volumes preserved,.
 	g416_make_rootfs_data "$ubi" ||
 		{ g416_upgrade_error "cannot create or format rootfs_data"; return 1; }
 	if [ -n "$backup" ]; then
@@ -505,7 +505,7 @@ dlink_g416_do_upgrade() {
 				{ g416_upgrade_error "configuration restore failed"; return 1; }
 		else
 			# No rootfs_data volume: there is nowhere persistent to
-			# restore into. Do not abort the install (D567).
+			# restore into. Do not abort the install.
 			printf '%s\n' 'G416 sysupgrade: rootfs_data (ubi0_0) absent; skipping config restore.' >&2
 		fi
 	fi

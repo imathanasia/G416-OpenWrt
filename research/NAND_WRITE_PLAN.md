@@ -2,7 +2,7 @@
 
 This is the one file that names every write of the first install, in order.
 Source of truth: `work/g416-upgrade/g416.sh` (= the copy in the build tree) and
-the install-profile image below. Updated 2026-12-22 (D570/D572/D587).
+the install-profile image below. Updated 2026-12-22.
 
 ## Inputs
 
@@ -26,14 +26,14 @@ allowed by the running mode.
 |---|--------|----------|------|--------|--------|--------|
 | 1 | UBI volume `ubi0_1` (ubi_k0) | UBI PEBs of volume 1 | 5,070,918 B (40 LEB) | image member `kernel` | 84c011ce… | read back the exact prefix, sha256 match; type dynamic, corrupted=0, upd_marker=0 |
 | 2 | UBI volume `ubi0_2` (ubi_r0) | UBI PEBs of volume 2 | 9,306,116 B (74 LEB) | image member `root` | 20d2aad6… | same readback check |
-| 3 | UBI volume `ubi0_0` (rootfs_data) | new volume, 28 LEB (4 LEBs left free for UBI, D587) | 28 LEB UBIFS (3555328 B) | `mkfs.ubifs` of an empty dir with runtime geometry | generated at install time | name/type check, data_bytes != 0, corrupted=0, upd_marker=0 |
+| 3 | UBI volume `ubi0_0` (rootfs_data) | new volume, 28 LEB (4 LEBs left free for UBI, | 28 LEB UBIFS (3555328 B) | `mkfs.ubifs` of an empty dir with runtime geometry | generated at install time | name/type check, data_bytes != 0, corrupted=0, upd_marker=0 |
 | 4 | Inside `ubi0_0` | UBIFS | backup tgz | `/tmp/sysupgrade.tgz` from the running system | backup sha256 | gzip -t, tar -tzf, sha256, sync, umount |
 | 5 | U-Boot env | one copy: mtd1 @0x100000 or mtd2 @0x120000 (128 KiB each) | few bytes | `fw_setenv sw_tryactive 0` | CRC32 over the env data | `fw_printenv -n sw_tryactive` = 0; `sw_commit` readback unchanged |
 
 After the trial boot, the commit script (`work/g416-commit/g416_sw_commit`)
 writes `sw_commit` and `sw_active` with `fw_setenv` (same two env copies,
 alternating, serial byte +1). Undo for both: `fw_setenv` the old values
-(sw_active=1, sw_commit=1, sw_tryactive=2 as recorded in D507) or restore the
+(sw_active=1, sw_commit=1, sw_tryactive=2 as recorded in or restore the
 env bytes from the raw dump.
 
 ## Explicitly NOT written
