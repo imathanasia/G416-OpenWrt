@@ -1,0 +1,7 @@
+GNU GENERAL PUBLIC LICENSE
+Version 2, June 1991
+
+This project's OpenWrt-based firmware and custom scripts are distributed under
+the GNU General Public License v2.0 (see https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+D-Link GPL sources were used as reference under their published GPL terms.
+Project and packaging: ImAthanasia (https://github.com/ImAthanasia).

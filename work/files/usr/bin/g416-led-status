@@ -1,0 +1,35 @@
+#!/bin/sh
+HOLD=/tmp/g416_led_manual_until
+if [ -f "$HOLD" ]; then
+	until_t=$(cat "$HOLD" 2>/dev/null || echo 0)
+	[ "$until_t" -gt "$(date +%s)" ] 2>/dev/null && exit 0
+fi
+LTE=0
+ip -4 route show default dev ppp0 2>/dev/null | grep -q . && LTE=1
+
+set_led() { [ -e "/sys/class/leds/$1/brightness" ] && echo "$2" > "/sys/class/leds/$1/brightness" || true; }
+
+BARS=0
+if [ -f /tmp/g416_modem.cache ]; then
+	CSQ=$(grep -a '^csq=' /tmp/g416_modem.cache | head -1 | cut -d= -f2- || true)
+	RSSI=$(printf '%s' "$CSQ" | sed -n 's/.*+CSQ: \([0-9]*\),.*/\1/p' || true)
+	if [ -n "$RSSI" ] && [ "$RSSI" != "99" ]; then
+		if [ "$RSSI" -ge 21 ]; then BARS=4
+		elif [ "$RSSI" -ge 16 ]; then BARS=3
+		elif [ "$RSSI" -ge 11 ]; then BARS=2
+		else BARS=1; fi
+	fi
+fi
+CEREG=$(grep -a '^cereg=' /tmp/g416_modem.cache 2>/dev/null | head -1 | cut -d= -f2- || true)
+REG=0
+case "$CEREG" in *,1*|*,5*) REG=1 ;; esac
+SMSCNT=$(sed -n '2p' /tmp/g416_sms.cache 2>/dev/null || echo 0)
+[ -n "$SMSCNT" ] || SMSCNT=0
+
+set_led g416:lte "$LTE"
+set_led g416:lte2 "$(( LTE * REG ))"
+for i in 1 2 3 4; do
+	if [ "$BARS" -ge "$i" ]; then set_led "g416:signal$i" 1; else set_led "g416:signal$i" 0; fi
+done
+if [ "$SMSCNT" -gt 0 ] 2>/dev/null; then set_led g416:sms 1; else set_led g416:sms 0; fi
+exit 0

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>D-Link G416 · OpenWrt</title>
+<style>
+:root{--bg:#0b0f16;--panel:#131a24;--line:#233043;--txt:#e6edf3;--mut:#8b98a9;--acc:#58a6ff;--grn:#3fb950;--amb:#d29922;--pur:#bc8cff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 400px at 15% -10%,#12325a33,transparent),var(--bg);color:var(--txt);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.w{max-width:1000px;margin:0 auto;padding:34px 22px 60px}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:27px;margin:0}h1 small{display:block;font-size:13.5px;color:var(--mut);font-weight:400;margin-top:4px}
+.badges{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0 26px}
+.b{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-size:12.5px;color:var(--mut)}
+.b.g{color:var(--grn);border-color:#1f4a2b}.b.a{color:var(--amb);border-color:#57430f}
+h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.7px;margin:26px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:11px}
+a.card{display:flex;gap:12px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 14px;color:var(--txt);transition:.15s}
+a.card:hover{border-color:#3d6ea8;background:#16202c;text-decoration:none}
+a.card b{display:block;font-size:14.5px;font-weight:600}
+a.card span{display:block;color:var(--mut);font-size:12.5px;margin-top:2px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:0 0 6px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.tile b{display:block;font-size:20px;color:var(--txt)}
+.tile span{font-size:12px;color:var(--mut)}
+.note{background:#101722;border:1px solid var(--line);border-radius:12px;padding:13px 16px;color:var(--mut);font-size:13.5px;margin-top:26px}
+code{background:#0a0f16;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12.5px}
+.f{margin-top:26px;color:#5c6878;font-size:12px}
+@media(max-width:700px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head><body><div class="w">
+<header><h1>D-Link G416 <small>OpenWrt 6.18 · RTL9607C rev A · mod by ImAthanasia</small></h1></header>
+<div class="badges"><span class="b g">NAND Bank 0</span><span class="b">OEM Bank 1 intact</span><span class="b" id="wan-badge">LTE: ...</span><span class="b a">WiFi on demand</span></div>
+
+<h2>Live status</h2>
+<div class="tiles">
+  <div class="tile"><b id="s-up">–</b><span>uptime</span></div>
+  <div class="tile"><b id="s-temp">–</b><span>temperature</span></div>
+  <div class="tile"><b id="s-mem">–</b><span>RAM free</span></div>
+  <div class="tile"><b id="s-load">–</b><span>load</span></div>
+</div>
+
+<div style="display:flex;gap:16px;flex-wrap:wrap;margin:14px 0 4px;font-size:13.5px"><a href="/cgi-bin/luci">LuCI</a><a href="/untangled/">UnTangled</a><a href="/lte.html">Mobile / SIM</a><a href="/ledmap.html">LED map</a><a href="https://github.com/imathanasia" target="_blank" rel="noopener">GitHub · ImAthanasia</a></div>
+
+<h2>Wi-Fi join (WPA2)</h2>
+<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
+  <div class="card" style="text-decoration:none"><div><b>WiFi 5 GHz</b><span>scan QR to join</span><img src="/qr5.png" alt="QR for 5 GHz WiFi" style="display:block;width:132px;height:132px;margin-top:10px;background:#fff;border-radius:8px;padding:4px"></div></div>
+  <div class="card" style="text-decoration:none"><div><b>WiFi 2.4 GHz</b><span>scan QR to join</span><img src="/qr2.png" alt="QR for 2.4 GHz WiFi" style="display:block;width:132px;height:132px;margin-top:10px;background:#fff;border-radius:8px;padding:4px"></div></div>
+  <div class="card" style="text-decoration:none"><div><b>Router page</b><span>http://192.168.1.1/g416.html</span><img src="/qr-url.png" alt="QR for router page" style="display:block;width:132px;height:132px;margin-top:10px;background:#fff;border-radius:8px;padding:4px"></div></div>
+</div>
+
+<h2>Mobile / WAN <small style="text-transform:none;letter-spacing:0;font-size:11px" id="cache-age"></small></h2>
+<div class="panel" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 16px">
+<pre id="mobile" style="margin:0">loading…</pre>
+<div style="margin-top:9px"><a href="/lte.html">Open Mobile / SIM (signal refresh, APN, PIN, SMS) →</a></div>
+</div>
+
+<h2>Interfaces</h2>
+<div class="grid">
+  <a class="card" href="/cgi-bin/luci"><b>LuCI</b><span>Stock OpenWrt administration</span></a>
+  <a class="card" href="/untangled/"><b>UnTangled</b><span>Modern companion UI at /untangled/</span></a>
+  <a class="card" href="/lte.html"><b>Mobile / SIM</b><span>LTE status, bands, APN, PIN, SMS inbox</span></a>
+  <a class="card" href="/ledmap.html"><b>LED / GPIO map</b><span>Visual LED sweep with saved notes</span></a>
+  <a class="card" href="/cgi-bin/luci/admin/network/network"><b>Network</b><span>LAN 192.168.1.1 · LTE wwan</span></a>
+  <a class="card" href="/cgi-bin/luci/admin/network/wireless"><b>Wireless</b><span>WiFi 5 GHz · 2.4 GHz</span></a>
+  <a class="card" href="https://github.com/imathanasia" target="_blank" rel="noopener"><b>GitHub · ImAthanasia</b><span>Build notes and project sources</span></a>
+  <a class="card" href="/cgi-bin/luci/admin/system"><b>System</b><span>Upgrade, reboot, backup, MOTD</span></a>
+</div>
+
+<div class="note">
+  <b>Firmware compatibility:</b> only this custom G416 OpenWrt build is validated for this device.
+  Its NAND/UBI layout, LTE modem mappings, LED GPIO map and U-Boot boot flags are custom; flashing another
+  firmware image can leave the hardware needing a NAND programmer to recover.
+</div>
+<div class="note">
+  <b>Safe update:</b> normal firmware updates write Bank 0 UBI volumes only; OEM Bank 1 and U-Boot stay intact.
+  Rollback is via serial <code>setenv sw_commit 1; saveenv; reset</code>; return with <code>sw_commit 0</code>.
+  WiFi radios stay disabled at boot for RF-free operation; enable with <code>uci set wireless.radio0.disabled=0; uci set wireless.radio1.disabled=0; wifi up</code> only when ready.
+</div>
+<div class="f">D-Link G416 · Powered by OpenWrt · custom firmware by ImAthanasia (<a href="https://github.com/imathanasia" target="_blank" rel="noopener">github.com/imathanasia</a>)</div>
+</div>
+<script>
+(async function(){
+  try {
+    const r = await fetch('/cgi-bin/g416?stat', {cache:'no-store'});
+    const d = await r.json();
+    document.getElementById('s-up').textContent = d.uptime + 's';
+    document.getElementById('s-temp').textContent = d.temp ? d.temp + 'C' : 'n/a';
+    document.getElementById('s-mem').textContent = d.mem_available_kb ? Math.round(d.mem_available_kb/1024) + ' MiB' : 'n/a';
+    document.getElementById('s-load').textContent = d.load || '–';
+    document.getElementById('wan-badge').textContent = 'LTE: ' + (d.lte === 'up' ? 'UP' : 'down');
+    const bars = d.signal_bars ? '▮'.repeat(d.signal_bars) + '▯'.repeat(4 - d.signal_bars) : '—';
+    document.getElementById('mobile').textContent =
+      'LTE link  : ' + (d.lte === 'up' ? 'UP' : 'down') + (d.lte_ip ? '  IP ' + d.lte_ip : '') + (d.peer ? '  peer ' + d.peer : '') + '\n' +
+      'APN       : ' + (d.apn || '') + '   Operator: ' + (d.operator || 'n/a') + '   SIM: ' + ((d.cpin || '').replace('+CPIN: ','') || 'n/a') + '\n' +
+      'Signal    : ' + bars + '  ' + (d.csq || 'n/a') + (d.rsrp ? '   RSRP ' + d.rsrp + ' dBm' : '') + '\n' +
+      'Traffic   : RX ' + (d.rx_bytes || 0) + ' B (' + (d.rx_packets || 0) + ' pkt)  TX ' + (d.tx_bytes || 0) + ' B (' + (d.tx_packets || 0) + ' pkt)';
+    document.getElementById('cache-age').textContent = d.cache_age != null ? '(AT cache ' + d.cache_age + ' s old; click Mobile/SIM to refresh)' : '';
+  } catch(e) { document.getElementById('wan-badge').textContent = 'LTE: status unavailable'; }
+})();
+</script>
+</body></html>

@@ -1,0 +1,42 @@
+# Changelog — D-Link G416 A1 OpenWrt
+
+## v1.0 (public) — 2026-12-27
+
+First public release. Several internal iterations came before it (working LTE + LAN router,
+1.x LAN default, LED/GPIO map, project dashboard, Mobile/SIM page, LuCI/UnTangled, CLI menu,
+log archiving, LTE cold-boot recovery hardening) — the result is a finished, well-cooked image.
+
+Highlights:
+
+* **OpenWrt 6.18 (kernel 6.18.71)** on RTL9607C / RTL8198D with custom DSA/ethernet, USB,
+  LTE and LED glue; boots from NAND Bank 0, OEM Bank 1 and U-Boot are never written.
+* **LTE out of the box** — Quectel EG060V-EAAA Cat 6; APN auto-detected from the SIM's MCC/MNC
+  (641-entry table extracted from D-Link's GPL `auto_apn`, fallback `internet`, manual override on `/lte.html`);
+  forces the SIM's home PLMN (`AT+COPS=1,2,<mccmnc>` from IMSI, automatic fallback) so a Play SIM
+  doesn't camp on Orange roaming; automatic boot recovery re-registers the modem
+  (`AT+CFUN=1,1` + `AT+COPS=0,0`) when it latches a roaming operator with no data.
+* **Wi-Fi on by default** — 2.4 GHz (`G416-2G`) + 5 GHz (`G416-5G`), WPA2-PSK password
+  `g416router` (change it in LuCI → Network → Wireless immediately after first boot).
+* **Router defaults** — LAN `192.168.1.1/24`, DHCP + DNS on, firewall4 NAT onto LTE.
+* **Web UI** — `/g416.html` live project dashboard, `/lte.html` Mobile/SIM page, `/ledmap.html`
+  LED map, LuCI Proton2025 (`/cgi-bin/luci`), UnTangled (`/untangled/`).
+* **Extras** — Adblock with local blocklist, Tailscale, ZeroTier, tinyproxy (disabled by default),
+  ttyd, nlbwmon, btop, tmux, qrencode, `g416-cli-menu` guided CLI, `g416-log-archive` persistent
+  rotating logs on `/mnt/data`.
+* **Sanitized public image** — no owner MAC/Wi-Fi secrets/serials; placeholder-free: public Wi-Fi
+  defaults + QR codes match the documented credentials. (Mac address usage removed from network
+  config so each unit uses its own hardware MAC.)
+* **Safe updates** — UBI-only Bank-0 install with sha256 readback; serial rollback
+  `setenv sw_commit 1; saveenv; reset`.
+* Default credentials: `root` / `g416admin` (SSH & LuCI, change with `passwd`), Wi-Fi `G416-2G` /
+  `G416-5G` / `g416router` (change in LuCI → Network → Wireless).
+* Public v1.0 files in `releases/v1.0/`: sysupgrade image `49e0af6b…` plus stage1 RAM-boot
+  initramfs (`22431ee6…`) needed to install from stock; SHA256SUMS for both; newbie install guide
+  `docs/install-from-stock.md` (4-pin UART header, 3.3 V USB-TTL, TFTP RAM boot, rollback).
+* Security/CVE hygiene: current OpenWrt 6.18 / Linux 6.18.71 verified against signed upstream hash,
+  695-patch queue audited (8 obsolete removed, 13 rebased), userland CVE review (see
+  `research/KERNEL_6.18.71_AUDIT.md`).
+
+Known limitations: IPv4-only LTE (no IPv6 default route), small overlay (use `/mnt/data`),
+root password defaults to `g416admin` (change with `passwd`), cold-boot LTE recovery tolerates up to
+~1–2 minutes before data flows.

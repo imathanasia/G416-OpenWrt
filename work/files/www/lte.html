@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>G416 · Mobile / SIM</title>
+<style>
+:root{--bg:#0b0f16;--panel:#131a24;--line:#233043;--txt:#e6edf3;--mut:#8b98a9;--acc:#58a6ff;--grn:#3fb950;--amb:#d29922}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.w{max-width:960px;margin:0 auto;padding:34px 22px 60px}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:26px;margin:0}h1 small{display:block;font-size:13.5px;color:var(--mut);font-weight:400;margin-top:4px}
+h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.7px;margin:26px 0 10px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0}
+label{color:var(--mut);min-width:130px;font-size:13.5px}
+input{background:#0a0f16;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;font-size:14px}
+button{background:#1f6feb;color:#fff;border:0;border-radius:8px;padding:7px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+button:hover{background:#2f7feb}
+code,pre{background:#0a0f16;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+.badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12.5px;border:1px solid var(--line);color:var(--mut)}
+.badge.up{color:var(--grn);border-color:#1f4a2b}.badge.down{color:var(--amb);border-color:#57430f}
+.note{color:var(--mut);font-size:13px;margin-top:24px}
+</style></head><body><div class="w">
+<h1>Mobile / SIM <small>D-Link G416 · Quectel EG060V-EA (ttyUSB0 PPP · ttyACM0 AT/SMS)</small></h1>
+<div class="panel"><div class="row"><span class="badge" id="lte-badge">LTE: …</span><span class="badge" id="pin-badge">SIM: …</span><span id="lte-ip"></span></div></div>
+
+<h2>Mobile status &amp; signal</h2>
+<div class="panel"><button id="refresh-modem">Refresh signal / SIM / SMS</button><div class="note">Page opens with cached status (no PPP pause). Click Refresh only when fresh AT/SMS/PIN is needed: it pauses PPP ~10–20 s, then reconnects automatically. The LTE badge above polls without pausing.</div><pre id="lteinfo">Click Refresh to read live AT status / SMS inbox</pre><div class="note" id="lte-updated"></div></div>
+
+<h2>APN &amp; connection</h2>
+<div class="panel">
+<div class="row"><label for="apn">APN</label><input id="apn" size="32" value="internet"><button id="save-apn">Save &amp; reconnect</button><button id="restart-lte">Reconnect LTE</button></div>
+<div class="note">Default APN is <code>auto</code> — looked up from the SIM's MCC/MNC (Poland: Play/T-Mobile/Orange/Plus all resolve to <code>internet</code>), with <code>internet</code> fallback. Set a manual APN here if needed; saved in <code>/etc/config/g416_lte</code>.</div>
+</div>
+
+<h2>SIM PIN</h2>
+<div class="panel"><div class="row"><label for="pin">PIN (if enabled)</label><input id="pin" size="12" inputmode="numeric" autocomplete="off"><button id="unlock-pin">Unlock</button></div></div>
+
+<h2>SMS inbox</h2>
+<div class="panel"><pre id="sms">loading…</pre></div>
+
+<div class="note"><a href="/g416.html">G416 Project</a> · <a href="/cgi-bin/luci">LuCI</a> · <a href="/untangled/">UnTangled</a> · <a href="/ledmap.html">LED map</a> · <a href="https://github.com/imathanasia" target="_blank" rel="noopener">GitHub · ImAthanasia</a></div>
+</div>
+<script>
+const j = async (q) => (await fetch('/cgi-bin/g416?' + q, {cache:'no-store'})).json();
+const esc = (s) => String(s||'').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function refresh(){
+  try { const d = await j('stat');
+    document.getElementById('lte-badge').textContent = 'LTE: ' + (d.lte==='up'?'UP':'down');
+    document.getElementById('lte-badge').className = 'badge ' + (d.lte==='up'?'up':'down');
+    document.getElementById('lte-ip').textContent = d.lte_ip ? 'IP ' + d.lte_ip : '';
+    document.getElementById('apn').value = d.apn || 'internet';
+  } catch(e){}
+}
+async function refreshModem(){
+  document.getElementById('lteinfo').textContent = 'reading modem (PPP paused briefly)…';
+  try { const d = await j('lteinfo');
+    document.getElementById('pin-badge').textContent = (d.cpin || 'SIM: unknown').replace('+CPIN: ','SIM: ');
+    document.getElementById('lteinfo').textContent =
+      'APN config : ' + (d.apn||'') + '\n' +
+      'Signal     : ' + (d.csq||'n/a') + '\n' +
+      'EPS reg.   : ' + (d.cereg||'n/a') + '\n' +
+      'Operator   : ' + (d.cops||'n/a') + '\n' +
+      'PDP ctx    : ' + (d.cgdcont||'n/a') + '\n' +
+      'Servingcell: ' + (d.qeng||'n/a (no QENG on this modem)');
+  } catch(e){ document.getElementById('lteinfo').textContent = 'AT status failed: ' + e; }
+  try { const d = await j('sms'); document.getElementById('sms').textContent = d.sms || '(no messages)'; }
+  catch(e){ document.getElementById('sms').textContent = 'SMS inbox failed: ' + e; }
+  document.getElementById('lte-updated').textContent = 'Last checked: ' + new Date().toLocaleTimeString();
+}
+document.getElementById('refresh-modem').onclick = refreshModem;
+document.getElementById('save-apn').onclick = async () => {
+  const a = encodeURIComponent(document.getElementById('apn').value.trim());
+  await j('apn=' + a); await refresh();
+};
+document.getElementById('restart-lte').onclick = async () => { await j('lte=restart'); await refresh(); };
+document.getElementById('unlock-pin').onclick = async () => {
+  const p = encodeURIComponent(document.getElementById('pin').value.trim());
+  await j('pin=' + p); document.getElementById('pin').value=''; await refresh();
+};
+refresh();
+setInterval(() => { j('stat').then(d => {
+  document.getElementById('lte-badge').textContent = 'LTE: ' + (d.lte==='up'?'UP':'down');
+  document.getElementById('lte-badge').className = 'badge ' + (d.lte==='up'?'up':'down');
+  document.getElementById('lte-ip').textContent = d.lte_ip ? 'IP ' + d.lte_ip : '';
+}); }, 15000);
+</script>
+</body></html>

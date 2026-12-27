@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-label="USB-TTL to G416 J2 UART wiring">
+  <rect width="820" height="300" rx="16" fill="#0d1117" stroke="#30363d"/>
+  <g font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" fill="#e6edf3">
+    <text x="30" y="40" font-size="20" font-weight="700">G416 J2 UART ↔ 3.3 V USB-TTL adapter</text>
+    <text x="30" y="66" font-size="13" fill="#8b949e">Cross TX/RX. 3.3 V ONLY — never connect 5 V. VCC optional when the router has its own power.</text>
+
+    <!-- boxes -->
+    <rect x="40" y="100" width="230" height="150" rx="10" fill="#161b22" stroke="#58a6ff"/>
+    <text x="60" y="128" font-size="15" font-weight="700" fill="#58a6ff">USB-TTL (3.3 V)</text>
+    <text x="60" y="162" font-size="14">GND</text>
+    <text x="60" y="192" font-size="14">TX</text>
+    <text x="60" y="222" font-size="14">RX</text>
+    <text x="60" y="248" font-size="14" fill="#8b949e">VCC (optional)</text>
+
+    <rect x="550" y="100" width="230" height="150" rx="10" fill="#161b22" stroke="#3fb950"/>
+    <text x="570" y="128" font-size="15" font-weight="700" fill="#3fb950">G416 board — J2</text>
+    <text x="570" y="162" font-size="14">GND</text>
+    <text x="570" y="192" font-size="14">TX</text>
+    <text x="570" y="222" font-size="14">RX</text>
+    <text x="570" y="248" font-size="14" fill="#8b949e">VCC (3.3 V)</text>
+
+    <!-- wires -->
+    <g stroke-width="3" fill="none" stroke-linecap="round">
+      <path d="M270 157 H550" stroke="#8b949e"/>
+      <path d="M270 187 C370 187 430 217 550 217" stroke="#58a6ff"/>
+      <path d="M270 217 C370 217 430 187 550 187" stroke="#d29922"/>
+      <path d="M270 243 H550" stroke="#3fb950" stroke-dasharray="6 6"/>
+    </g>
+    <text x="365" y="150" font-size="12" fill="#8b949e">common ground</text>
+    <text x="355" y="205" font-size="12" fill="#58a6ff">TX → RX</text>
+    <text x="355" y="240" font-size="12" fill="#d29922">RX ← TX</text>
+    <text x="345" y="272" font-size="12" fill="#3fb950">do not use if 5 V adapter</text>
+  </g>
+</svg>

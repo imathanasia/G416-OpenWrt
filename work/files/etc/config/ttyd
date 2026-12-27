@@ -1,0 +1,4 @@
+config ttyd
+	option enable '0'
+	option interface '@lan'
+	option command '/bin/login'

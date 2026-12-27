@@ -1,0 +1,149 @@
+#!/bin/sh
+# G416 curated CLI launcher with submenus showing example pre-launch commands.
+# Staged for next build; not installed on live unit yet.
+set -u
+
+example_and_run() {
+  desc="$1"
+  cmd="$2"
+  echo
+  echo "  $desc"
+  echo "  Example pre-launch command:"
+  echo "    $cmd"
+  printf '  Run now? [y/N]: '
+  read -r ans
+  case "$ans" in
+    y|Y)
+      echo "  --- running: $cmd"
+      sh -c "$cmd"
+      ;;
+  esac
+}
+
+diagnostics_menu() {
+  while :; do
+    echo
+    echo "=== Diagnostics ==="
+    echo "1) LTE status and signal"
+    echo "2) SIM / AT quick check"
+    echo "3) SMS inbox"
+    echo "4) WiFi status"
+    echo "5) Disk and memory"
+    echo "6) Recent PPP/log lines"
+    echo "b) Back   q) Quit"
+    printf 'Select: '
+    read -r n
+    case "$n" in
+      1) example_and_run "LTE status and signal" 'uci show g416_lte.settings.apn; /etc/init.d/g416_lte enabled; ip addr show ppp0 | grep inet; cat /tmp/g416_modem.cache; logread -e pppd | tail -20' ;;
+      2) example_and_run "SIM / AT quick check" 'sms_tool -t 3 -d /dev/ttyUSB0 at AT+CPIN?; sms_tool -t 3 -d /dev/ttyUSB0 at AT+CSQ' ;;
+      3) example_and_run "SMS inbox" 'sms_tool -t 5 -d /dev/ttyUSB0 recv -j' ;;
+      4) example_and_run "WiFi status" 'iw dev; uci show wireless | grep -E "ssid|disabled|encryption"' ;;
+      5) example_and_run "Disk and memory" 'df -h /overlay /mnt/data; free -m' ;;
+      6) example_and_run "Recent PPP/log lines" 'logread -e pppd | tail -40' ;;
+      b|B) return ;;
+      q|Q) exit 0 ;;
+      *) echo "invalid choice" ;;
+    esac
+  done
+}
+
+ensure_tailscaled() {
+  [ -S /var/run/tailscale/tailscaled.sock ] && return 0
+  echo "  Starting tailscaled daemon (needed before tailscale auth/status)..."
+  /etc/init.d/tailscale start >/dev/null 2>&1
+  i=0
+  while [ "$i" -lt 20 ]; do
+    [ -S /var/run/tailscale/tailscaled.sock ] && return 0
+    sleep 1
+    i=$((i + 1))
+  done
+  echo "  tailscaled socket not ready; check /etc/init.d/tailscale status"
+  return 1
+}
+
+tailscale_menu() {
+  while :; do
+    echo
+    echo "=== Tailscale ==="
+    echo "1) Authentication (tailscale up) - prints login URL"
+    echo "2) Status / IP"
+    echo "3) Wrap a Tailscale login URL in a QR SVG"
+    echo "0) Start tailscaled daemon"
+    echo "b) Back   q) Quit"
+    printf 'Select: '
+    read -r n
+    case "$n" in
+      1) ensure_tailscaled && example_and_run "Tailscale authentication" 'tailscale up' ;;
+      2) ensure_tailscaled && example_and_run "Tailscale status / IP" 'tailscale status; tailscale ip -4' ;;
+      3)
+        echo
+        echo "  Example pre-launch command (on device, needs CONFIG_PACKAGE_qrencode=y):"
+        echo '    mkdir -p /mnt/data; qrencode -t SVG -o /mnt/data/qr-tailscale-login.svg "<login-url>"; ln -sf /mnt/data/qr-tailscale-login.svg /www/qr-tailscale-login.svg'
+        echo "  (Host-side helper, not on device: python3 work/gen_qr.py '<login-url>' --out work/tailscale_login_qr.png)"
+        printf '  Paste Tailscale login URL (Enter to cancel): '
+        read -r url
+        [ -z "$url" ] && continue
+        if command -v qrencode >/dev/null 2>&1; then
+          mkdir -p /mnt/data
+          qrencode -t SVG -o /mnt/data/qr-tailscale-login.svg "$url" \
+            && ln -sf /mnt/data/qr-tailscale-login.svg /www/qr-tailscale-login.svg \
+            && echo "  QR written: /mnt/data/qr-tailscale-login.svg (/www/qr-tailscale-login.svg)"
+        else
+          echo "  qrencode not installed on device; use the host helper above or enable CONFIG_PACKAGE_qrencode=y in the next build."
+        fi
+        ;;
+      0) example_and_run "Start tailscaled daemon" '/etc/init.d/tailscale start' ;;
+      b|B) return ;;
+      q|Q) exit 0 ;;
+      *) echo "invalid choice" ;;
+    esac
+  done
+}
+
+apps_menu() {
+  while :; do
+    echo
+    echo "=== Built-in apps ==="
+    echo "1) AdBlock status"
+    echo "2) Traffic accounting (nlbwmon)"
+    echo "3) ZeroTier status"
+    echo "4) Regenerate WiFi QR codes"
+    echo "5) Backup settings to /mnt/data"
+    echo "6) Restart LTE connection"
+    echo "b) Back   q) Quit"
+    printf 'Select: '
+    read -r n
+    case "$n" in
+      1) example_and_run "AdBlock status" '/etc/init.d/adblock status' ;;
+      2) example_and_run "Traffic accounting" 'nlbw -c json | head -c 400' ;;
+      3) example_and_run "ZeroTier status" '/etc/init.d/zerotier start; sleep 2; zerotier-cli status; zerotier-cli listnetworks' ;;
+      4) example_and_run "Regenerate WiFi QR codes" '/usr/bin/g416-wifi-qr' ;;
+      5) example_and_run "Backup settings to /mnt/data" 'mkdir -p /mnt/data/settings; sysupgrade -b /mnt/data/settings/g416-settings-backup.tar.gz' ;;
+      6) example_and_run "Restart LTE connection" '/etc/init.d/g416_lte restart; sleep 15; ip addr show ppp0 | grep inet' ;;
+      b|B) return ;;
+      q|Q) exit 0 ;;
+      *) echo "invalid choice" ;;
+    esac
+  done
+}
+
+main() {
+  echo "=== G416 CLI launcher (curated, staged) ==="
+  while :; do
+    echo
+    echo "1) Diagnostics"
+    echo "2) Tailscale (auth / QR / status)"
+    echo "3) Built-in apps"
+    echo "q) Quit"
+    printf 'Select: '
+    read -r n
+    case "$n" in
+      1) diagnostics_menu ;;
+      2) tailscale_menu ;;
+      3) apps_menu ;;
+      q|Q) exit 0 ;;
+      *) echo "invalid choice" ;;
+    esac
+  done
+}
+main

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Look up APN/dial from IMSI using the MCC/MNC table in /usr/share/g416/apn.tsv.
+# Usage: g416-apn-lookup <imsi>   -> prints "dial<TAB>apn<TAB>home_plmn" and exits 0, or exits 1.
+IMSI="$1"
+[ -n "$IMSI" ] || exit 1
+awk -F'\t' -v imsi="$IMSI" '
+  {
+    mcc=$1; mnc=$2;
+    if (substr(imsi,1,3) != mcc) next;
+    l=length(mnc);
+    if (substr(imsi,4,l) != mnc) next;
+    if (l > bestlen) { bestlen=l; dial=$3; apn=$4; plmn=mcc mnc }
+  }
+  END {
+    if (bestlen) {
+      if (dial == "") dial="*99#";
+      print dial "\t" apn "\t" plmn;
+      exit 0;
+    }
+    exit 1;
+  }
+' /usr/share/g416/apn.tsv

@@ -1,0 +1,8 @@
+{
+	"admin/untangled": {
+		"title": "UnTangled",
+		"order": 98,
+		"action": { "type": "view", "path": "untangled" },
+		"depends": { "acl": [ "luci-app-g416" ] }
+	}
+}

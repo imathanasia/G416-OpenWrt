@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>G416 · LED / GPIO map</title>
+<style>
+:root{--bg:#0b0f16;--panel:#131a24;--line:#233043;--txt:#e6edf3;--mut:#8b98a9;--acc:#58a6ff;--grn:#3fb950;--amb:#d29922}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.w{max-width:1100px;margin:0 auto;padding:28px 20px 60px}
+a{color:var(--acc);text-decoration:none}
+h1{font-size:25px;margin:0}h1 small{display:block;font-size:13px;color:var(--mut);font-weight:400;margin-top:4px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:var(--mut);margin:24px 0 10px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase}
+tr:last-child td{border-bottom:0}
+code{background:#0a0f16;border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px}
+button{background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:5px 11px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;margin-right:4px}
+button:hover{background:#2f7feb}
+button.off{background:#303b4a}
+input{background:#0a0f16;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;font-size:13px;width:100%;min-width:120px}
+.note{color:var(--mut);font-size:12.5px;margin:8px 0 18px}
+.status{font-size:12px;color:var(--grn)}
+.bad{color:var(--amb)}
+</style></head><body><div class="w">
+<h1>G416 LED / GPIO map <small>Manual visual sweep · active-low LEDs (brightness 1 = ON) · notes saved in /etc/g416-ledmap.notes</small></h1>
+<div class="note">Click <b>ON</b> / <b>OFF</b> one row at a time, type what you saw, click <b>Save</b>; manual overrides hold 3 minutes, <b>Restore policy</b> returns normal operation. <a href="/g416.html">G416 Project</a> · <a href="/cgi-bin/luci">LuCI</a> · <a href="/untangled/">UnTangled</a> · <a href="/lte.html">Mobile / SIM</a></div>
+<div class="note">Manual hold: <span id="hold" class="status">0 s</span> · <button id="restore">Restore policy</button> <button id="refresh">Refresh status</button></div>
+
+<h2>Front-panel / GPIO LEDs</h2>
+<table><thead><tr><th>LED node</th><th>Stock pin</th><th>Trigger</th><th>Action</th><th>What did you see? (saved)</th></tr></thead><tbody id="ledrows"></tbody></table>
+
+<details style="margin-top:22px">
+<summary style="cursor:pointer;color:var(--mut);font-size:13px">Advanced: RJ45/LAN-port LED chip registers</summary>
+<div class="note">LAN-port LED configuration (hex). Stock value is <code>0x33E</code>; front-panel status LEDs are controlled separately above.</div>
+<table><thead><tr><th>Register</th><th>Value (hex)</th><th>Action</th><th>Note (saved)</th></tr></thead><tbody id="engrows"></tbody></table>
+</details>
+</div>
+<script>
+const PINS = {
+  'white:power':'chip0 gpio28 (ready)', 'amber:power':'chip0 gpio2 (boot)',
+  'g416:internet':'chip0 gpio25', 'g416:wan':'chip0 gpio20',
+  'g416:wifi5g':'chip1 gpio0 (flat32)', 'g416:wifi24g':'chip0 gpio21',
+  'g416:lte':'chip0 gpio10', 'g416:lte2':'chip0 gpio12',
+  'g416:sms':'chip0 gpio30', 'g416:signal1':'chip0 gpio8',
+  'g416:signal2':'chip0 gpio9', 'g416:signal3':'chip1 gpio3 (flat35)',
+  'g416:signal4':'chip0 gpio7'
+};
+const esc = (s) => String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const get = async (q) => (await fetch('/cgi-bin/g416-led?' + q, {cache:'no-store'})).json();
+function noteVal(d) { return (d.note||'').replace(/ /g,'_'); }
+async function saveNote(key, el) {
+  const t = el.value.replace(/ /g,'_');
+  await get('note=' + key + '&text=' + encodeURIComponent(t));
+  el.blur(); el.style.borderColor = '#3fb950'; setTimeout(()=>el.style.borderColor='',1200);
+}
+async function loadStatus() {
+  const d = await get('status');
+  document.getElementById('hold').textContent = d.manual_hold + ' s';
+  const lb = document.getElementById('ledrows'); lb.innerHTML = '';
+  for (const r of d.leds) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td><code>'+esc(r.name)+'</code></td><td>'+esc(PINS[r.name]||'')+'</td>' +
+      '<td>'+esc(r.trigger)+' · b='+esc(r.brightness)+'</td>' +
+      '<td><button data-on="'+esc(r.name)+'">ON</button><button class="off" data-off="'+esc(r.name)+'">OFF</button></td>' +
+      '<td><input data-note="'+esc(r.name)+'" value="'+esc(noteVal(r))+'" placeholder="what did you see?"><button data-save="'+esc(r.name)+'">Save</button></td>';
+    lb.appendChild(tr);
+  }
+  const eb = document.getElementById('engrows'); eb.innerHTML = '';
+  for (const r of d.engine) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td><code>'+esc(r.reg)+'</code></td><td><code>'+esc(r.val||'0')+'</code></td>' +
+      '<td><input data-eval="'+esc(r.reg)+'" value="'+esc(r.val||'0x0')+'" style="width:110px;display:inline-block"><button data-eset="'+esc(r.reg)+'">Write</button></td>' +
+      '<td><input data-enote="'+esc(r.reg)+'" value="'+esc(noteVal(r))+'" placeholder="note"><button data-esave="'+esc(r.reg)+'">Save</button></td>';
+    eb.appendChild(tr);
+  }
+  lb.onclick = async (e) => {
+    const t = e.target;
+    if (t.dataset.on) { await get('set='+t.dataset.on+'&val=1'); await loadStatus(); }
+    else if (t.dataset.off) { await get('set='+t.dataset.off+'&val=0'); await loadStatus(); }
+    else if (t.dataset.save) { await saveNote(t.dataset.save, lb.querySelector('[data-note="'+t.dataset.save+'"]')); }
+  };
+  eb.onclick = async (e) => {
+    const t = e.target;
+    if (t.dataset.eset) {
+      const v = eb.querySelector('[data-eval="'+t.dataset.eset+'"]').value.trim();
+      await get('engine='+t.dataset.eset+'&val='+encodeURIComponent(v)); await loadStatus();
+    } else if (t.dataset.esave) { await saveNote('eng:'+t.dataset.esave, eb.querySelector('[data-enote="'+t.dataset.esave+'"]')); }
+  };
+}
+document.getElementById('restore').onclick = async () => { await get('restore=1'); await loadStatus(); };
+document.getElementById('refresh').onclick = loadStatus;
+loadStatus();
+</script>
+</body></html>

@@ -1,0 +1,95 @@
+#!/bin/sh
+set -eu
+Q=${QUERY_STRING:-}
+Q=${Q%%&[0-9]*}
+L=/sys/class/leds
+E=/sys/kernel/debug/rtl960x-led
+NOTES=/etc/g416-ledmap.notes
+HOLD=/tmp/g416_led_manual_until
+LEDS='white:power amber:power g416:internet g416:wan g416:wifi5g g416:wifi24g g416:lte g416:lte2 g416:sms g416:signal1 g416:signal2 g416:signal3 g416:signal4'
+ENGINE='mode_sel io_led_en par_polarity ser_polarity led_enable force_value0 force_value1 led0_cfg led1_cfg led2_cfg led3_cfg led4_cfg led5_cfg led6_cfg led7_cfg led8_cfg led9_cfg led10_cfg led11_cfg led12_cfg led13_cfg led14_cfg led15_cfg led16_cfg led17_cfg'
+
+jsonstr() { printf '%s' "$1" | tr '\r\n' '  ' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+note_get() { grep -a "^$1|" "$NOTES" 2>/dev/null | head -1 | cut -d'|' -f2- || true; }
+led_ok() {
+	for x in $LEDS; do [ "$x" = "$1" ] && return 0; done
+	return 1
+}
+eng_ok() {
+	for x in $ENGINE; do [ "$x" = "$1" ] && return 0; done
+	return 1
+}
+hold_manual() { echo $(( $(date +%s) + 180 )) > "$HOLD"; }
+
+case "$Q" in
+  status)
+    HOLD_LEFT=0
+    [ -f "$HOLD" ] && HOLD_LEFT=$(( $(cat "$HOLD") - $(date +%s) )) || true
+    [ "$HOLD_LEFT" -lt 0 ] && HOLD_LEFT=0 || true
+    ROWS=''
+    for led in $LEDS; do
+      [ -e "$L/$led/brightness" ] || continue
+      b=$(cat "$L/$led/brightness" 2>/dev/null || echo 0)
+      t=$(cat "$L/$led/trigger" 2>/dev/null || echo none)
+      t=$(printf '%s' "$t" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+      [ -n "$t" ] || t=none
+      n=$(note_get "$led")
+      [ -z "$ROWS" ] || ROWS="$ROWS,"
+      ROWS="$ROWS{\"name\":\"$(jsonstr "$led")\",\"brightness\":\"$b\",\"trigger\":\"$(jsonstr "$t")\",\"note\":\"$(jsonstr "$n")\"}"
+    done
+    ER=''
+    for reg in $ENGINE; do
+      [ -e "$E/$reg" ] || continue
+      v=$(cat "$E/$reg" 2>/dev/null || echo '')
+      [ -z "$ER" ] || ER="$ER,"
+      ER="$ER{\"reg\":\"$reg\",\"val\":\"$(jsonstr "$v")\",\"note\":\"$(jsonstr "$(note_get "eng:$reg")")\"}"
+    done
+    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+    printf '{"manual_hold":%s,"leds":[%s],"engine":[%s]}' "$HOLD_LEFT" "$ROWS" "$ER"
+    ;;
+  set=*)
+    LED=${Q#set=}; LED=${LED%%&*}
+    VAL=${Q#*val=}; VAL=${VAL%%&*}
+    if ! led_ok "$LED" || [ "$VAL" != "0" ] && [ "$VAL" != "1" ]; then
+      printf 'Content-Type: application/json\r\n\r\n{"ok":false}' ;
+    else
+      echo none > "$L/$LED/trigger" 2>/dev/null || true
+      echo "$VAL" > "$L/$LED/brightness" 2>/dev/null || true
+      hold_manual
+      printf 'Content-Type: application/json\r\n\r\n{"ok":true,"led":"%s","brightness":"%s"}' "$(jsonstr "$LED")" "$(cat "$L/$LED/brightness")"
+    fi
+    ;;
+  note=*)
+    LED=${Q#note=}; LED=${LED%%&*}
+    TXT=${Q#*text=}
+    TXT=$(printf '%s' "$TXT" | tr '_' ' ' | tr -d '\r\n\t' | sed 's/[^A-Za-z0-9 .,:;!?()\/-]//g')
+    if ! led_ok "$LED" && ! eng_ok "$LED"; then
+      printf 'Content-Type: application/json\r\n\r\n{"ok":false}' ;
+    else
+      TMP=/tmp/g416-ledmap.notes.new
+      grep -a -v "^$LED|" "$NOTES" 2>/dev/null > "$TMP" || true
+      printf '%s|%s\n' "$LED" "$(jsonstr "$TXT")" >> "$TMP"
+      cp "$TMP" "$NOTES"
+      rm -f "$TMP"
+      printf 'Content-Type: application/json\r\n\r\n{"ok":true,"note":"%s"}' "$(jsonstr "$TXT")"
+    fi
+    ;;
+  engine=*)
+    REG=${Q#engine=}; REG=${REG%%&*}
+    VAL=${Q#*val=}; VAL=${VAL%%&*}
+    if ! eng_ok "$REG" || ! printf '%s' "$VAL" | grep -qE '^0x[0-9a-fA-F]+$'; then
+      printf 'Content-Type: application/json\r\n\r\n{"ok":false}' ;
+    else
+      printf '%s' "$VAL" > "$E/$REG" 2>/dev/null || true
+      hold_manual
+      printf 'Content-Type: application/json\r\n\r\n{"ok":true,"reg":"%s","val":"%s"}' "$(jsonstr "$REG")" "$(jsonstr "$(cat "$E/$REG")")"
+    fi
+    ;;
+  restore=1)
+    rm -f "$HOLD"
+    /etc/init.d/led restart >/dev/null 2>&1 || true
+    /usr/bin/g416-led-status >/dev/null 2>&1 || true
+    printf 'Content-Type: application/json\r\n\r\n{"ok":true}' ;;
+  *)
+    printf 'Status: 404 Not Found\r\n\r\n' ;;
+esac

@@ -1,0 +1,8 @@
+{
+	"admin/g416_ledmap": {
+		"title": "G416 LED / GPIO map",
+		"order": 101,
+		"action": { "type": "view", "path": "g416_ledmap" },
+		"depends": { "acl": [ "luci-app-g416" ] }
+	}
+}

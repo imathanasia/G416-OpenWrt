@@ -1,0 +1,9 @@
+{
+	"luci-app-g416": {
+		"description": "Grant access to the G416 project page",
+		"read": {
+			"ubus": { "session": [ "access" ] },
+			"uci": [ "luci" ]
+		}
+	}
+}

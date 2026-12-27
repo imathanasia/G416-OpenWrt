@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="93" height="20" role="img" aria-label="ram: 256 MB">
+<rect width="93" height="20" rx="3" fill="#233043"/>
+<rect x="39" width="54" height="20" rx="3" fill="#c2410c"/>
+<rect x="35" width="6" height="20" fill="#c2410c"/>
+<g fill="#e6edf3" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">
+<text x="10" y="14">ram</text><text x="45" y="14">256 MB</text></g></svg>

@@ -1,0 +1,39 @@
+#!/bin/sh
+# Archive new syslog lines to /mnt/data/logs with bounded rotation.
+# Keeps messages.log plus 4 rotated files (~1.25 MB max), survives reboots.
+# Run from cron every 5 minutes.
+DIR=/mnt/data/logs
+LOG="$DIR/messages.log"
+STATE="$DIR/.last_line"
+LOCK="$DIR/.lock"
+MAX=262144
+
+[ -d "$DIR" ] || mkdir -p "$DIR" 2>/dev/null || exit 0
+[ -d "$DIR" ] || exit 0
+mkdir "$LOCK" 2>/dev/null || exit 0
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+tmp="/tmp/g416-log-archive.$$"
+logread > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; }
+[ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
+
+if [ -s "$STATE" ]; then
+  awk 'NR==FNR{last=$0; next}
+       { n++; lines[n]=$0; if ($0==last) found=n }
+       END { start=1; if (found) start=found+1
+             for (i=start; i<=n; i++) print lines[i] }' "$STATE" "$tmp" >> "$LOG"
+else
+  cat "$tmp" >> "$LOG"
+fi
+tail -n 1 "$tmp" > "$STATE"
+rm -f "$tmp"
+
+sz=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+if [ "$sz" -gt "$MAX" ]; then
+  rm -f "$LOG.4"
+  [ -f "$LOG.3" ] && mv -f "$LOG.3" "$LOG.4"
+  [ -f "$LOG.2" ] && mv -f "$LOG.2" "$LOG.3"
+  [ -f "$LOG.1" ] && mv -f "$LOG.1" "$LOG.2"
+  mv -f "$LOG" "$LOG.1"
+  : > "$LOG"
+fi

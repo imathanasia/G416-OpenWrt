@@ -1,0 +1,25 @@
+noauth
+user guest
+password guest
+lock
+lcp-echo-interval 20
+lcp-echo-failure 3
+ipcp-accept-local
+ipcp-accept-remote
+noipdefault
+defaultroute
+usepeerdns
+local
+noccp
+novj
+nobsdcomp
+nopcomp
+noaccomp
+nodeflate
+mtu 1500
+mru 1500
+115200
+maxfail 3
+holdoff 5
+noipv6
+debug

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Dynamic WiFi QR generation from UCI (staged for next build; not installed on live unit yet)
+set -e
+IPKG_INSTROOT="${IPKG_INSTROOT:-}"
+. /lib/functions.sh
+. /lib/functions/uci-defaults.sh
+
+escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/;/\\;/g; s/,/\\,/g; s/:/\\:/g; s/"/\\"/g'
+}
+
+handle_ap() {
+  local section="$1" mode ssid key enc out name
+  mode=$(uci_get wireless "$section" mode 2>/dev/null || true)
+  [ "$mode" = "ap" ] || return 0
+  ssid=$(uci_get wireless "$section" ssid 2>/dev/null || true)
+  [ -n "$ssid" ] || return 0
+  key=$(uci_get wireless "$section" key 2>/dev/null || true)
+  enc=$(uci_get wireless "$section" encryption 2>/dev/null || echo none)
+  case "$enc" in
+    none|open) enc="nopass"; key="" ;;
+    sae*) enc="SAE" ;;
+    wep*) enc="WEP" ;;
+    *) enc="WPA" ;;
+  esac
+  if [ -n "$key" ]; then
+    payload="WIFI:T:$enc;S:$(escape "$ssid");P:$(escape "$key");;"
+  else
+    payload="WIFI:T:nopass;S:$(escape "$ssid");;"
+  fi
+  name=$(printf '%s' "$ssid" | tr -c 'A-Za-z0-9_-' '_')
+  if command -v qrencode >/dev/null 2>&1; then
+    if qrencode -t SVG -o "/mnt/data/qr-${name}.svg" "$payload"; then
+      ln -sf "/mnt/data/qr-${name}.svg" "/www/qr-${name}.svg" 2>/dev/null || true
+    fi
+  fi
+  printf '%s|%s|%s\n' "$ssid" "$enc" "$name" >> /tmp/g416-wifi-qr.list
+}
+
+: > /tmp/g416-wifi-qr.list
+config_load wireless
+config_foreach handle_ap wifi-iface
+cat /tmp/g416-wifi-qr.list
