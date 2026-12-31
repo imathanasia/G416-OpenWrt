@@ -25,7 +25,7 @@ code,pre{background:#0a0f16;border:1px solid var(--line);border-radius:8px;paddi
 <div class="panel"><div class="row"><span class="badge" id="lte-badge">LTE: …</span><span class="badge" id="pin-badge">SIM: …</span><span id="lte-ip"></span></div></div>
 
 <h2>Mobile status &amp; signal</h2>
-<div class="panel"><button id="refresh-modem">Refresh signal / SIM / SMS</button><div class="note">Page opens with cached status (no PPP pause). Click Refresh only when fresh AT/SMS/PIN is needed: it pauses PPP ~10–20 s, then reconnects automatically. The LTE badge above polls without pausing.</div><pre id="lteinfo">Click Refresh to read live AT status / SMS inbox</pre><div class="note" id="lte-updated"></div></div>
+<div class="panel"><button id="refresh-modem">Refresh signal / SIM / SMS</button><div class="note">Page opens with cached status (no PPP pause). Click Refresh only when fresh AT/SMS/PIN is needed: it pauses PPP briefly (~5–15 s), then redials directly without resetting the modem. The LTE badge above polls without pausing.</div><pre id="lteinfo">Click Refresh to read live AT status / SMS inbox</pre><div class="note" id="lte-updated"></div></div>
 
 <h2>APN &amp; connection</h2>
 <div class="panel">

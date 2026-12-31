@@ -1,2 +1,316 @@
-config settings 'settings'
-	option apn 'auto'
+#!/bin/sh /etc/rc.common
+
+START=20
+
+LOG_DIR=/mnt/data/logs
+EVENT_LOG="$LOG_DIR/lte-events.log"
+STATE_DIR=/mnt/data/lte
+LOCK=/var/lock/g416_lte.lock
+
+logev() {
+	logger -t g416_lte "$*"
+	[ -d "$LOG_DIR" ] || mkdir -p "$LOG_DIR" 2>/dev/null
+	[ -d "$LOG_DIR" ] && printf '[+%ss] %s %s\n' "$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)" "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$EVENT_LOG" 2>/dev/null
+	sz=$(wc -c < "$EVENT_LOG" 2>/dev/null || echo 0)
+	if [ "$sz" -gt 131072 ]; then
+		rm -f "$EVENT_LOG.2"
+		[ -f "$EVENT_LOG.1" ] && mv -f "$EVENT_LOG.1" "$EVENT_LOG.2"
+		mv -f "$EVENT_LOG" "$EVENT_LOG.1" 2>/dev/null
+	fi
+}
+
+acquire_lock() {
+	local n=0 p
+	while ! mkdir "$LOCK" 2>/dev/null; do
+		if [ -f "$LOCK/pid" ]; then
+			p=$(cat "$LOCK/pid" 2>/dev/null)
+			if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+				rm -rf "$LOCK"
+				continue
+			fi
+		elif [ "$n" -gt 10 ]; then
+			rm -rf "$LOCK"
+			continue
+		fi
+		n=$((n + 1))
+		[ "$n" -ge 60 ] && return 1
+		sleep 1
+	done
+	echo $$ > "$LOCK/pid"
+	return 0
+}
+
+release_lock() { rm -rf "$LOCK" 2>/dev/null; }
+
+wait_tty() {
+	local i=0
+	while [ "$i" -lt "$1" ]; do
+		[ -e /dev/ttyUSB0 ] && return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+wait_at_ok() {
+	local a=0 out
+	while [ "$a" -lt "$1" ]; do
+		out="$(timeout 3 sms_tool -D -t 2 -d /dev/ttyUSB0 at AT 2>/dev/null || true)"
+		case "$out" in *OK*) return 0 ;; esac
+		sleep 1
+		a=$((a + 1))
+	done
+	return 1
+}
+
+wait_cereg() {
+	local r=0 reg
+	while [ "$r" -lt "$1" ]; do
+		reg="$(timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at 'AT+CEREG?' 2>/dev/null || true)"
+		case "$reg" in *,1*|*,5*) return 0 ;; esac
+		sleep 1
+		r=$((r + 1))
+	done
+	return 1
+}
+
+select_plmn() {
+	local h="${1:-}"
+	if [ -n "$h" ]; then
+		timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at "AT+COPS=1,2,\"$h\"" >/dev/null 2>&1 || true
+	else
+		timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at 'AT+COPS=0,0' >/dev/null 2>&1 || true
+	fi
+}
+
+stop_pppd() {
+	killall pppd 2>/dev/null
+	local n=0
+	while [ "$n" -lt 5 ] && pidof pppd >/dev/null 2>&1; do
+		sleep 1
+		n=$((n + 1))
+	done
+	killall -9 pppd 2>/dev/null || true
+	rm -f /var/lock/LCK..ttyUSB0
+}
+
+start_pppd() {
+	stop_pppd
+	setsid /usr/sbin/pppd /dev/ttyUSB0 file /etc/ppp/options-g416 \
+		connect '/usr/sbin/chat -v -f /tmp/g416_chat' \
+		>/dev/null 2>&1 </dev/null &
+}
+
+wait_inet() {
+	local i=0
+	while [ "$i" -lt "$1" ]; do
+		ip addr show dev ppp0 2>/dev/null | grep -q 'inet ' && return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+data_ok() {
+	wget -q -O /dev/null -T 8 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null && return 0
+	wget -q -O /dev/null -T 8 http://detectportal.firefox.com/success.txt 2>/dev/null && return 0
+	return 1
+}
+
+take_slot() {
+	local f="$STATE_DIR/$1" min="$2" now last
+	mkdir -p "$STATE_DIR" 2>/dev/null
+	now=$(date +%s)
+	last=$(cat "$f" 2>/dev/null || echo 0)
+	[ $((now - last)) -ge "$min" ] || return 1
+	echo "$now" > "$f"
+	return 0
+}
+
+snapshot() {
+	mkdir -p "$LOG_DIR" 2>/dev/null
+	local f="$LOG_DIR/lte-fail-$(date +%s).txt"
+	{
+		echo "== $(date) =="
+		echo "uptime: $(cat /proc/uptime)"
+		echo "pppd: $(pidof pppd 2>/dev/null || echo none)"
+		ip addr show dev ppp0 2>&1
+		ip route 2>&1
+		for at in 'AT+CPIN?' 'AT+CEREG?' 'AT+COPS?' 'AT+CSQ' 'AT+CGACT?' 'AT+CGDCONT?' 'AT+QENG="servingcell"'; do
+			echo "-- $at"
+			timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at "$at" 2>&1 | tr -d '\r'
+		done
+		echo "== logread tail =="
+		logread | tail -200
+	} > "$f" 2>&1
+	ls -1t "$LOG_DIR"/lte-fail-*.txt 2>/dev/null | sed -n '21,$p' | while read -r old; do rm -f "$old"; done
+}
+
+start() {
+	local i=0 apn dial="*99#" imsi lookup reg home=""
+	local attempt=0 out up
+
+	if [ "${G416_LTE_BOOTBG:-}" != 1 ] && /etc/init.d/g416_lte_watchdog enabled >/dev/null 2>&1; then
+		up=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
+		if [ "$up" -lt 120 ]; then
+			logev "boot fast path: releasing init, LTE bring-up continues in background"
+			setsid sh -c 'sleep 1; G416_LTE_BOOTBG=1 /etc/init.d/g416_lte start' >/dev/null 2>&1 </dev/null &
+			return 0
+		fi
+	fi
+
+	acquire_lock || { logev "another LTE operation is running; skipping start"; return 1; }
+	trap 'release_lock' 0
+	logev "start requested"
+
+	if ! wait_tty 180; then
+		logev "no /dev/ttyUSB0 after 180s"
+		return 1
+	fi
+
+	apn=$(uci -q get g416_lte.settings.apn 2>/dev/null || echo auto)
+	case "$apn" in
+		""|*[!A-Za-z0-9._-]*) apn="auto" ;;
+	esac
+
+	if ! wait_at_ok 40; then
+		logev "modem AT not ready after enumeration"
+	fi
+
+	imsi="$(timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at 'AT+CIMI' 2>/dev/null | tr -dc '0-9' || true)"
+	lookup=""
+	[ -n "$imsi" ] && lookup="$(g416-apn-lookup "$imsi" 2>/dev/null || true)"
+	[ -n "$lookup" ] && home="$(printf '%s' "$lookup" | cut -f3)"
+
+	if [ -n "$home" ]; then
+		cops="$(timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at 'AT+COPS?' 2>/dev/null || true)"
+		case "$cops" in
+			*"\"$home\""*) ;;
+			*) select_plmn "$home" ;;
+		esac
+	else
+		select_plmn "$home"
+	fi
+
+	i=0
+	while [ "$i" -lt 30 ]; do
+		reg="$(timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at 'AT+CEREG?' 2>/dev/null || true)"
+		case "$reg" in *,1*|*,5*) break ;; esac
+		sleep 1
+		i=$((i + 1))
+	done
+	case "$reg" in
+		*,1*|*,5*) ;;
+		*) timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at 'AT+COPS=0,0' >/dev/null 2>&1 || true ;;
+	esac
+
+	if [ "$apn" = "auto" ]; then
+		if [ -n "$lookup" ]; then
+			dial="$(printf '%s' "$lookup" | cut -f1)"
+			apn="$(printf '%s' "$lookup" | cut -f2)"
+		else
+			apn="internet"
+		fi
+	fi
+	case "$apn" in ""|*[!A-Za-z0-9._-]*) apn="internet" ;; esac
+	case "$dial" in *[!0-9*#+T]*) dial="*99#" ;; esac
+	[ -n "$dial" ] || dial="*99#"
+
+	{
+		echo "TIMEOUT 30"
+		echo "ABORT ERROR"
+		echo "ABORT 'NO CARRIER'"
+		echo "ABORT 'NO DIALTONE'"
+		echo "ABORT BUSY"
+		echo "'' AT"
+		echo "OK ATE0"
+		printf 'OK AT+CGDCONT=1,"IP","%s"\n' "$apn"
+		printf 'OK ATD%s\n' "$dial"
+		echo "CONNECT ''"
+	} > /tmp/g416_chat
+
+	# one-time AT status cache while /dev/ttyUSB0 is free (no PPP pause, D662)
+	{
+		echo "ts=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)"
+		echo "apn_effective=$apn"
+		for at in 'AT+CSQ' 'AT+CEREG?' 'AT+COPS?' 'AT+CPIN?' 'AT+CGDCONT?' 'AT+QENG="servingcell"'; do
+			out=$(timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at "$at" 2>/dev/null | tr -d '\r' || true)
+			case "$at" in
+				'AT+CSQ') key=csq; pat='+CSQ:' ;;
+				'AT+CEREG?') key=cereg; pat='+CEREG:' ;;
+				'AT+COPS?') key=cops; pat='+COPS:' ;;
+				'AT+CPIN?') key=cpin; pat='+CPIN:' ;;
+				'AT+CGDCONT?') key=cgdcont; pat='+CGDCONT: 1,' ;;
+				'AT+QENG="servingcell"') key=qeng; pat='+QENG:' ;;
+			esac
+			printf '%s=%s\n' "$key" "$(printf '%s\n' "$out" | grep "$pat" | head -1 || true)"
+		done
+	} > /tmp/g416_modem.cache 2>/dev/null
+
+	start_pppd
+	wait_inet 35 || logev "ppp0 did not get IPv4 within 35s"
+	sleep 3
+	data_ok || sleep 3
+
+	# Layered recovery: soft redial (clear PDP) -> CFUN=0/1 radio cycle -> CFUN=1,1 full reset.
+	# Modem resets are throttled; the watchdog handles long-term retries with backoff.
+	while ! data_ok; do
+		attempt=$((attempt + 1))
+		logev "data check failed (attempt $attempt)"
+		stop_pppd
+		if [ "$attempt" -eq 1 ]; then
+			wait_at_ok 15 || logev "modem AT not ready for soft redial"
+			snapshot
+			timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at 'AT+CGACT=0,1' >/dev/null 2>&1 || true
+			sleep 1
+		elif [ "$attempt" -eq 2 ]; then
+			if take_slot radio 300; then
+				logev "radio cycle CFUN=0/1"
+				timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at 'AT+CFUN=0' >/dev/null 2>&1 || true
+				sleep 2
+				timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at 'AT+CFUN=1' >/dev/null 2>&1 || true
+				wait_at_ok 60 || logev "modem AT not ready after CFUN=0/1"
+				select_plmn "$home"
+				wait_cereg 60 || logev "modem not registered after CFUN=0/1"
+			else
+				logev "radio cycle throttled"
+				wait_at_ok 15 || true
+			fi
+		elif [ "$attempt" -eq 3 ]; then
+			if take_slot hardreset 600; then
+				logev "full modem reset CFUN=1,1"
+				timeout 5 sms_tool -t 4 -d /dev/ttyUSB0 at 'AT+CFUN=1,1' >/dev/null 2>&1 || true
+				i=0
+				while [ "$i" -lt 10 ] && [ -e /dev/ttyUSB0 ]; do
+					sleep 1
+					i=$((i + 1))
+				done
+				i=0
+				while [ "$i" -lt 60 ] && [ ! -e /dev/ttyUSB0 ]; do
+					sleep 1
+					i=$((i + 1))
+				done
+				wait_at_ok 60 || logev "modem AT not ready after CFUN"
+				select_plmn "$home"
+				wait_cereg 60 || logev "modem not registered after CFUN"
+			else
+				logev "full modem reset throttled"
+				wait_at_ok 15 || true
+			fi
+		else
+			logev "LTE data still unavailable after recovery; leaving pppd up for watchdog"
+			start_pppd
+			wait_inet 20 || true
+			return 1
+		fi
+		start_pppd
+		wait_inet 35 || logev "ppp0 did not get IPv4 within 35s"
+		sleep 6
+	done
+	logev "LTE data OK"
+	return 0
+}
+
+stop() {
+	stop_pppd
+}

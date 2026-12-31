@@ -5,11 +5,16 @@
 **Project and packaging: [@ImAthanasia](https://github.com/ImAthanasia).**
 **Start here: [what this router can do now](docs/use-cases.md) — the feature list and real-world scenarios.**
 
-**v1.0 public release.** A working OpenWrt build for the **D-Link G416 A1** (RTL9607C / RTL8198D, 128 MB SPI-NAND, 4G LTE).
+**v1.1 public release.** A working OpenWrt build for the **D-Link G416 A1** (RTL9607C / RTL8198D, 128 MB SPI-NAND, 4G LTE).
 It boots as a complete router out of the box: LAN `192.168.1.1/24` with DHCP, LTE dial-up on any SIM
 (APN auto-detected from the SIM's MCC/MNC, fallback `internet`), 2.4 + 5 GHz Wi-Fi, Adblock, LuCI,
 and a friendly local dashboard.
 Every number on this page was read from a real unit.
+
+**New in v1.1:** self-healing LTE watchdog with layered recovery, faster boot (early init
+release, ~6.5 s earlier 5 GHz firmware load, `-mtune=interaptiv`), Wi-Fi driver reliability fixes,
+`/mnt/data` auto-mount baked in, hardened tinyproxy defaults, extended CLI menu, and audit fixes
+for the AT cache / cache age. See [`CHANGELOG.md`](CHANGELOG.md).
 
 ![OpenWrt](images/badges/openwrt.svg)
 ![kernel](images/badges/kernel.svg)
@@ -34,20 +39,25 @@ A short list; the long version with before/after is in [`docs/use-cases.md`](doc
   APN and dial string are auto-selected from the SIM's MCC/MNC using the 641-entry table ported from
   D-Link's stock `auto_apn` (fallback `internet`), with manual override on `/lte.html`; auto-dial via PPP,
   NAT + DNS for the LAN.
+* **Self-healing LTE** — a supervised watchdog checks the link every 15 s and real HTTP connectivity
+  every 60 s, then recovers with layered actions (PDP redial → radio cycle → modem reset) and
+  backoff; boot releases init early and dials in the background.
 * **Friendly project page** at `http://192.168.1.1/g416.html` with live LTE/up time/temperature/RAM,
   Wi-Fi join QRs and links to everything; a **Mobile / SIM** page at `/lte.html` for signal, APN,
   PIN and SMS; a **LED / GPIO map** page at `/ledmap.html` with manual LED test sweep.
 * **Wi-Fi 2.4 GHz + 5 GHz on by default** — SSIDs `G416-2G` and `G416-5G`, WPA2-PSK password `g416router` (change it right after first boot in LuCI → Network → Wireless).
-* **Ad blocking for every LAN device** — Adblock with a local blocklist on `/mnt/data` (109k+ domains).
+* **Ad blocking for every LAN device** — Adblock with a local blocklist (109k+ domains).
 * **LuCI (Proton2025 theme) + UnTangled** companion interface on `/untangled/`.
-* **CLI helper menu** — run `g416-cli-menu` over SSH: Diagnostics, Tailscale auth + login-URL QR,
-  built-in apps; shows the example command before running it.
-* **Persistent, rotating logs** — `/mnt/data/logs/messages.log` + 4 rotations (≈1.25 MB), survives reboots.
+* **CLI helper menu** — run `g416-cli-menu` over SSH: Diagnostics (incl. LTE events/fail snapshots),
+  Tailscale setup (auth key, exit node, login-URL QR), hardened tinyproxy egress, built-in apps;
+  shows the example command before running it and enables nothing automatically.
+* **Persistent, rotating logs** — `/mnt/data/logs/messages.log` + 4 rotations (≈1.25 MB) and
+  `/mnt/data/logs/lte-events.log`; survive reboots and updates.
 * **Safe updates** — UBI-only install to Bank 0; OEM Bank 1 and U-Boot are never touched; serial rollback
   `setenv sw_commit 1; saveenv; reset`.
 * **Default credentials**: SSH/LuCI `root` / `g416admin`, Wi-Fi `G416-2G`/`G416-5G` / `g416router` (change both right away with `passwd` and LuCI → Network → Wireless).
-* **Extras installed**: Tailscale, ZeroTier, tinyproxy (disabled by default), ttyd web terminal, nlbwmon,
-  btop, tmux; 256 MB RAM / 128 MB NAND (about 36 MB free on `/mnt/data`).
+* **Extras installed**: Tailscale, ZeroTier, tinyproxy (disabled by default, hardened header config), ttyd web terminal, nlbwmon,
+  btop, tmux; 256 MB RAM / 128 MB NAND (about 34 MB free on `/mnt/data`).
 
 ## Hardware
 
@@ -70,14 +80,15 @@ Read from `/proc/cpuinfo`, `/proc/mtd`, `iw` and `lsusb` on the running box.
 | Area | What you get |
 |---|---|
 | **LAN** | `192.168.1.1/24`, DHCP server on (5-min lease), DNS via dnsmasq (static upstreams + Adblock) |
-| **LTE** | auto-dial on boot (`g416_lte`), APN `auto` from the SIM's MCC/MNC (`/usr/share/g416/apn.tsv`, 641 entries) with `internet` fallback (manual APN on `/lte.html` or `uci set g416_lte.settings.apn=...`); boot recovery re-registers the modem (`AT+CFUN=1,1` + `AT+COPS=0,0`) if it camps on the wrong operator or comes up without data |
-| **Wi-Fi** | 2.4 GHz `G416-2G` + 5 GHz `G416-5G`, WPA2-PSK password `g416router`, **enabled by default**; change SSID/password in LuCI → Network → Wireless |
+| **LTE** | background auto-dial on boot (`g416_lte`), APN `auto` from the SIM's MCC/MNC (`/usr/share/g416/apn.tsv`, 641 entries) with `internet` fallback (manual APN on `/lte.html` or `uci set g416_lte.settings.apn=...`); home-PLMN lock from IMSI; watchdog + layered recovery (PDP redial → `AT+CFUN=0/1` → `AT+CFUN=1,1`) with backoff and persistent `lte-events.log`; WebUI refresh re-dials `pppd` directly |
+| **Wi-Fi** | 2.4 GHz `G416-2G` + 5 GHz `G416-5G`, WPA2-PSK password `g416router`, **enabled by default**; rtw89 + rtl8192fe cold-start guards/mac80211 fixes; change SSID/password in LuCI → Network → Wireless |
 | **Web UI** | `/g416.html` project dashboard, `/lte.html` mobile/SIM, `/ledmap.html` LED map, `/cgi-bin/luci` (Proton2025), `/untangled/` |
-| **Health page** | live values on `/g416.html`; LED map page drives front-panel LEDs and stores notes on `/mnt/data` |
-| **CLI** | `g416-cli-menu` (submenus with example pre-launch commands), `g416-wifi-qr`, `g416-log-archive` (cron every 5 min) |
-| **Extras** | Adblock (blocklist on `/mnt/data`), Tailscale (off by default), ZeroTier (off), tinyproxy 1.11 (disabled), ttyd, nlbwmon, btop, tmux, qrencode |
-| **NAND / updates** | Bank-0 UBI install (`g416.sh`): writes `ubi_k0`/`ubi_r0`/`rootfs_data`, verifies sha256 readback, preserves overlay, never writes U-Boot or OEM Bank 1 |
-| **Logs** | RAM ring (logd 128 KB) archived every 5 min to `/mnt/data/logs/messages.log` with 4 × 256 KB rotations |
+| **Health page** | live values on `/g416.html`; LED map page drives front-panel LEDs and stores notes on `/mnt/data`; AT cache age is monotonic (uptime-based) |
+| **CLI** | `g416-cli-menu` (diagnostics, LTE events, Tailscale setup/QR, tinyproxy egress, built-in apps), `g416-wifi-qr`, `g416-log-archive` (cron every 5 min), opt-in `g416-net-tune` |
+| **Extras** | Adblock (local blocklist), Tailscale (off by default), ZeroTier (off), tinyproxy 1.11 (disabled, hardened defaults), ttyd, nlbwmon, btop, tmux, qrencode |
+| **NAND / storage** | `/mnt/data` (`ubi_data`, 44 MiB) auto-mounted from baked `/etc/config/fstab`, survives `sysupgrade -n` and factory reset; bank-0 UBI install via `g416.sh` with sha256 readback; never writes U-Boot or OEM Bank 1 |
+| **Boot** | preinit failsafe wait 2 s; `rtw89` direct firmware load; kernel `-mtune=interaptiv`; log hygiene (`cronloglevel=7`, `plex.direct` allowlist) |
+| **Logs** | RAM ring (logd 128 KB) archived every 5 min to `/mnt/data/logs/messages.log` with 4 × 256 KB rotations; `lte-events.log` with `[+uptime]` prefixes |
 
 ## Screenshots
 
@@ -96,8 +107,8 @@ Captured from the running unit (headless Chromium; redacted: IPs, IDs, Wi-Fi QRs
 
 This is a **NAND/UBI install** for the G416 (Bank 0) using `sysupgrade` + the device's own
 `/lib/upgrade/g416.sh`; the U-Boot environment selector (`sw_active`/`sw_commit`/`sw_tryactive`)
-keeps OEM Bank 1 intact. Use the lab recipe in
-[`research/CHANGE_COOKBOOK.md`](research/CHANGE_COOKBOOK.md) and the detailed safety plan in
+keeps OEM Bank 1 intact. Use the install guide
+[`docs/install-from-stock.md`](docs/install-from-stock.md) and the detailed safety plan in
 [`research/NAND_WRITE_PLAN.md`](research/NAND_WRITE_PLAN.md). Rollback is via serial:
 `setenv sw_commit 1; saveenv; reset`.
 
@@ -112,31 +123,34 @@ upstream SHA-256) rather than the vendor's EOL 4.4 kernel. The 695-patch OpenWrt
 known CVEs (e.g. dropbear bump). Default services are kept off (Tailscale, ZeroTier, tinyproxy),
 root has a default password to be changed on first boot, and the WAN firewall rejects inbound
 traffic. Details and package audit table in
-[`research/KERNEL_6.18.71_AUDIT.md`](research/KERNEL_6.18.71_AUDIT.md) and
-[`research/nvd_g416.json`](research/nvd_g416.json).
+[`research/KERNEL_6.18.71_AUDIT.md`](research/KERNEL_6.18.71_AUDIT.md).
 
 ## Known quirks / limitations
 
 * LTE dial can take up to ~1–2 minutes after a cold boot when the modem first latches a roaming
-  operator; the built-in recovery re-registers it automatically. A healthy link is never disturbed.
+  operator; the watchdog and layered recovery handle it automatically. A healthy link is never disturbed.
 * No IPv6 on LTE (PPP is IPv4-only); LAN IPv4 routing is the supported path.
-* Overlay is small (factory 3.3 MB); bulk data belongs on `/mnt/data` (36 MB free) via symlinks.
-* Public release images carry the default Wi-Fi credentials above; private builds can bake
-  the owner's SSID/key instead (`private/`, never published).
-* Root has no password by default (login is `root` with blank password) — set one with `passwd`.
-* `rtw89` logs an optional missing `rtw8852a_fw-1.bin` (falls back to `rtw8852a_fw.bin`; Wi-Fi works).
+* Overlay is small (factory 3.3 MB, ~1 MB free); logs and bulk data live on `/mnt/data`
+  (auto-mounted from `ubi_data`, ~34 MB free), which survives updates and factory reset.
+* Public release images carry the default Wi-Fi credentials above; build a private/custom image
+  to bake your own SSID/key (never publish your credentials).
+* Root default password is `g416admin` (SSH/LuCI) — change it with `passwd` on first boot.
+* If you reset config with `firstboot -y` while running, **reboot before expecting `/etc` writes or SSH**:
+  `firstboot -y` removes `/overlay/work` from the live overlay mount; the next boot recreates it and
+  re-runs first-boot defaults (root password, SSH host keys).
+* `rtw89` can log an optional missing `rtw8852a_fw-1.bin`; Wi-Fi falls back and works.
 * No in-place Attended Sysupgrade: flash a new image instead.
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
+| `releases/` | public v1.1 and v1.0 images, checksums, release notes |
 | `images/` | hero logo, badges, live screenshots (see `images/README.md`) |
-| `docs/` | product docs (`use-cases.md`, `limitations.md`, old technical README) |
-| `research/` | build/audit ledgers, hardware/NAND/LTE notes, change cookbook |
-| `work/openwrt-build/` | OpenWrt build tree, staged `files/`, `.config` |
-| `work/` | helper scripts (`g416-cli-menu`, `g416-log-archive`, `mdm_pwr`, audit tools) |
-| `private/` | private Wi-Fi config + QR images (never published) |
+| `docs/` | product docs (`use-cases.md`, `limitations.md`, install guide, old technical README) |
+| `research/` | safe NAND install plan, NAND/storage notes, kernel/CVE audit, change cookbook |
+| `work/files/` | public staged OpenWrt files (UCI configs, init scripts, WebUI, CLI helpers) |
+| `work/` | device glue sources (`g416.sh`, `g416_lte`, PPP options, wireless defaults) and helpers |
 
 ## Credits & licensing
 

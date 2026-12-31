@@ -1,0 +1,78 @@
+#!/bin/sh
+# G416 opt-in IRQ/RPS tuning for RTL9607C 4-VPE (lab A/B; not auto-started).
+# Derived from hg323dac/xpon findings: pin GMAC IRQ to CPU1, RPS eth0 -> CPU2+CPU3 (mask c).
+MODE=apply
+[ "$1" = "--check" ] && MODE=check
+
+log() { logger -t g416-net-tune "$*" 2>/dev/null || true; }
+
+pin_irq() {
+	local name="$1" cpu="$2" irq affinity
+	irq=$(awk -v name="$name" '
+		$1 ~ /^[0-9]+:$/ && $NF == name && !/,/ {
+			sub(/:$/, "", $1); print $1; exit
+		}' /proc/interrupts 2>/dev/null)
+	[ -n "$irq" ] || return 0
+	affinity="/proc/irq/$irq/smp_affinity"
+	[ -w "$affinity" ] || return 0
+	if [ "$MODE" = apply ]; then
+		if printf '%x\n' "$((1 << cpu))" > "$affinity" 2>/dev/null; then
+			log "pinned $name IRQ $irq to CPU$cpu"
+		fi
+	else
+		echo "$name irq=$irq affinity=$(cat "$affinity" 2>/dev/null)"
+	fi
+}
+
+pin_named() {
+	local cpu="$1"; shift
+	local n
+	for n in "$@"; do pin_irq "$n" "$cpu"; done
+}
+
+rps_mask() {
+	case "$(cat /sys/devices/system/cpu/online 2>/dev/null)" in
+		0-[3-9]*|0-[1-9][0-9]*|0,1,2,3|0,2-3|0-1,2-3) echo c ;;
+		*) echo 0 ;;
+	esac
+}
+
+show_rps() {
+	local q
+	for q in /sys/class/net/eth0/queues/rx-*/rps_cpus \
+	         /sys/class/net/lan1/queues/rx-*/rps_cpus \
+	         /sys/class/net/wlan*/queues/rx-*/rps_cpus; do
+		[ -r "$q" ] && echo "$q=$(cat "$q" 2>/dev/null)"
+	done
+	[ -r /sys/class/net/eth0/lower_eth0 ] && echo "mode=DSA"
+}
+
+if [ "$MODE" = check ]; then
+	echo "online=$(cat /sys/devices/system/cpu/online 2>/dev/null)"
+	pin_named 1 eth0 rtl960x-gmac
+	pin_named 2 rtw89_8852ae rtw89 rtl8192fe
+	pin_named 3 rtw89_8852ae rtw89 rtl8192fe
+	show_rps
+	exit 0
+fi
+
+pin_named 1 eth0 rtl960x-gmac
+if [ -d /sys/devices/system/cpu/cpu2 ]; then
+	pin_named 2 rtw89_8852ae rtw89 rtl8192fe
+fi
+if [ -d /sys/devices/system/cpu/cpu3 ]; then
+	pin_named 3 rtw89_8852ae rtw89 rtl8192fe
+fi
+
+mask=$(rps_mask)
+if [ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ]; then
+	echo "$mask" > /sys/class/net/eth0/queues/rx-0/rps_cpus 2>/dev/null || true
+fi
+for q in /sys/class/net/lan*/queues/rx-*/rps_cpus /sys/class/net/wlan*/queues/rx-*/rps_cpus; do
+	[ -w "$q" ] && echo 0 > "$q" 2>/dev/null || true
+done
+for q in /sys/class/net/eth0/queues/rx-*/rps_flow_cnt /sys/class/net/lan*/queues/rx-*/rps_flow_cnt /sys/class/net/wlan*/queues/rx-*/rps_flow_cnt; do
+	[ -w "$q" ] && echo 0 > "$q" 2>/dev/null || true
+done
+[ -w /proc/sys/net/core/rps_sock_flow_entries ] && echo 0 > /proc/sys/net/core/rps_sock_flow_entries 2>/dev/null || true
+log "applied: online=$(cat /sys/devices/system/cpu/online 2>/dev/null) eth0 rps=$mask"

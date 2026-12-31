@@ -53,6 +53,15 @@ code{background:#0a0f16;border:1px solid var(--line);border-radius:6px;padding:1
 <div style="margin-top:9px"><a href="/lte.html">Open Mobile / SIM (signal refresh, APN, PIN, SMS) →</a></div>
 </div>
 
+<h2>Tailscale / egress proxy</h2>
+<div class="panel" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 16px">
+<pre id="egress" style="margin:0">loading…</pre>
+<div style="margin-top:9px;font-size:13px;color:var(--mut)">
+  Setup, exit-node toggle, proxy enable/undo and log viewing: run <code>g416-cli-menu</code> in the router terminal
+  (SSH or serial). <a href="/cgi-bin/g416?egress">Raw status JSON</a>
+</div>
+</div>
+
 <h2>Interfaces</h2>
 <div class="grid">
   <a class="card" href="/cgi-bin/luci"><b>LuCI</b><span>Stock OpenWrt administration</span></a>
@@ -95,6 +104,13 @@ code{background:#0a0f16;border:1px solid var(--line);border-radius:6px;padding:1
       'Traffic   : RX ' + (d.rx_bytes || 0) + ' B (' + (d.rx_packets || 0) + ' pkt)  TX ' + (d.tx_bytes || 0) + ' B (' + (d.tx_packets || 0) + ' pkt)';
     document.getElementById('cache-age').textContent = d.cache_age != null ? '(AT cache ' + d.cache_age + ' s old; click Mobile/SIM to refresh)' : '';
   } catch(e) { document.getElementById('wan-badge').textContent = 'LTE: status unavailable'; }
+  try {
+    const r = await fetch('/cgi-bin/g416?egress', {cache:'no-store'});
+    const e = await r.json();
+    document.getElementById('egress').textContent =
+      'Tailscale : ' + e.ts_state + ' (daemon ' + e.ts_daemon + ', exit node ' + e.ts_exit + ')' + (e.ts_ip ? '  IPv4 ' + e.ts_ip : '') + '\n' +
+      'Proxy     : ' + e.proxy_enabled + ' / ' + e.proxy_running + ' (port ' + e.proxy_port + ', Via stripped: ' + (e.proxy_strip === '1' ? 'yes' : 'no') + ')';
+  } catch(e) { document.getElementById('egress').textContent = 'Tailscale / proxy status unavailable'; }
 })();
 </script>
 </body></html>

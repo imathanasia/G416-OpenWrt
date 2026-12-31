@@ -1,23 +1,329 @@
 #!/bin/sh
-# G416 curated CLI launcher with submenus showing example pre-launch commands.
-# Staged for next build; not installed on live unit yet.
+# G416 curated CLI launcher.
+# Curated actions: no manual command typing for Tailscale or proxy setup.
 set -u
 
-example_and_run() {
-  desc="$1"
-  cmd="$2"
+TS_KEY_FILE=/mnt/data/settings/tailscale.authkey
+TS_STATE_DIR=/mnt/data/tailscale
+TS_STATE_FILE=$TS_STATE_DIR/tailscaled.state
+PROXY_LOG=/var/log/tinyproxy.log
+PROXY_CONF=/var/etc/tinyproxy.conf
+PROXY_PORT=8888
+TS_PORT=41641
+
+ask() {
+  printf '  %s [y/N]: ' "$1"
+  read -r _ans
+  case "$_ans" in y|Y) return 0 ;; *) return 1 ;; esac
+}
+
+pause() {
+  printf '  Press Enter to continue...'
+  read -r _x
+}
+
+cmd_log() {
   echo
-  echo "  $desc"
-  echo "  Example pre-launch command:"
-  echo "    $cmd"
-  printf '  Run now? [y/N]: '
-  read -r ans
-  case "$ans" in
-    y|Y)
-      echo "  --- running: $cmd"
-      sh -c "$cmd"
-      ;;
-  esac
+  echo "  --- $1"
+  shift
+  "$@" 2>&1 || true
+  echo
+  pause
+}
+
+ensure_tailscaled() {
+  [ -S /var/run/tailscale/tailscaled.sock ] && return 0
+  echo "  Starting tailscaled..."
+  /etc/init.d/tailscale enable >/dev/null 2>&1
+  /etc/init.d/tailscale start >/dev/null 2>&1
+  i=0
+  while [ "$i" -lt 20 ]; do
+    [ -S /var/run/tailscale/tailscaled.sock ] && return 0
+    sleep 1
+    i=$((i + 1))
+  done
+  echo "  tailscaled socket not ready; see Tailscale -> View logs"
+  return 1
+}
+
+ts_state_link() {
+  mkdir -p "$TS_STATE_DIR"
+  chmod 700 "$TS_STATE_DIR"
+  cur=$(uci -q get tailscale.settings.state_file 2>/dev/null || true)
+  if [ "$cur" != "$TS_STATE_FILE" ]; then
+    if [ -f /etc/tailscale/tailscaled.state ] && [ ! -f "$TS_STATE_FILE" ]; then
+      cp /etc/tailscale/tailscaled.state "$TS_STATE_FILE"
+      chmod 600 "$TS_STATE_FILE"
+    fi
+    uci set tailscale.settings.state_file="$TS_STATE_FILE"
+    uci commit tailscale
+    /etc/init.d/tailscale restart >/dev/null 2>&1
+    i=0
+    while [ "$i" -lt 20 ]; do
+      [ -S /var/run/tailscale/tailscaled.sock ] && break
+      sleep 1
+      i=$((i + 1))
+    done
+  fi
+}
+
+tailscale_menu() {
+  while :; do
+    echo
+    echo "=== Tailscale / exit node ==="
+    echo "1) One-shot setup (auth key + advertise exit node)"
+    echo "2) Interactive login (login URL + QR)"
+    echo "3) Status / IP / exit node"
+    echo "4) Enable exit node"
+    echo "5) Disable exit node"
+    echo "6) View tailscaled logs"
+    echo "7) Restart tailscaled"
+    echo "8) Disconnect / reset Tailscale identity"
+    echo "b) Back   q) Quit"
+    printf 'Select: '
+    read -r n
+    case "$n" in
+      1)
+        ensure_tailscaled || continue
+        ts_state_link
+        if [ ! -s "$TS_KEY_FILE" ]; then
+          echo "  No auth key at $TS_KEY_FILE"
+          echo "  Place a reusable Tailscale auth key there (mode 600) on this device, then retry."
+          echo "  Or use option 2 (interactive login)."
+          pause
+          continue
+        fi
+        chmod 600 "$TS_KEY_FILE"
+        if ask "Authenticate with stored auth key and advertise this router as exit node?"; then
+          echo "  Running Tailscale auth (key never printed)..."
+          if tailscale status >/dev/null 2>&1; then
+            tailscale set --advertise-exit-node 2>&1
+          else
+            tailscale up --auth-key="$(cat "$TS_KEY_FILE")" --advertise-exit-node 2>&1
+          fi
+          echo
+          echo "  If this is the first time, approve 'Use as exit node' for this machine in"
+          echo "  Tailscale admin console (Machines -> Edit route settings), unless auto-approvers are set."
+          echo "  On your travel device: Settings -> Exit node -> pick this G416 node."
+          pause
+        fi
+        ;;
+      2)
+        ensure_tailscaled || continue
+        ts_state_link
+        if ask "Start interactive Tailscale login and show QR?"; then
+          out=$(tailscale up --advertise-exit-node 2>&1)
+          printf '%s\n' "$out"
+          url=$(printf '%s\n' "$out" | grep -oE 'https://login\.tailscale\.com/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+' | head -1 || true)
+          if [ -n "$url" ]; then
+            mkdir -p /mnt/data
+            qrencode -t SVG -o /mnt/data/qr-tailscale-login.svg "$url" \
+              && ln -sf /mnt/data/qr-tailscale-login.svg /www/qr-tailscale-login.svg \
+              && echo "  QR written: /www/qr-tailscale-login.svg"
+          fi
+          pause
+        fi
+        ;;
+      3)
+        ensure_tailscaled || continue
+        cmd_log "Tailscale status / IP / exit-node state" sh -c '
+          tailscale status
+          echo "tailnet IPv4: $(tailscale ip -4 2>/dev/null || echo none)"
+          echo "advertise exit node flag:"
+          uci -q get tailscale.settings.advertise_exit_node 2>/dev/null || true
+          tailscale debug prefs 2>/dev/null | grep -i "AdvertiseExitNode\|ExitNodeID" || true
+        '
+        ;;
+      4)
+        ensure_tailscaled || continue
+        if ask "Advertise this G416 as a Tailscale exit node?"; then
+          tailscale set --advertise-exit-node 2>&1
+          echo "  Remember to approve the exit node in Tailscale admin console if prompted."
+          pause
+        fi
+        ;;
+      5)
+        ensure_tailscaled || continue
+        if ask "Stop advertising this G416 as an exit node?"; then
+          tailscale set --advertise-exit-node=false 2>&1
+          pause
+        fi
+        ;;
+      6) cmd_log "Tailscale log (last 40 lines)" sh -c 'logread -e tailscaled | tail -40; [ -f /mnt/data/logs/tailscale.log ] && tail -20 /mnt/data/logs/tailscale.log' ;;
+      7)
+        if ask "Restart tailscaled?"; then
+          /etc/init.d/tailscale restart
+          sleep 2
+          /etc/init.d/tailscale status || true
+          pause
+        fi
+        ;;
+      8)
+        if ask "Disconnect Tailscale and remove local identity state?"; then
+          ensure_tailscaled && tailscale logout 2>&1 || true
+          /etc/init.d/tailscale stop >/dev/null 2>&1 || true
+          rm -f "$TS_STATE_FILE" /etc/tailscale/tailscaled.state
+          echo "  Identity removed. Use option 1 or 2 to re-authenticate."
+          pause
+        fi
+        ;;
+      b|B) return ;;
+      q|Q) exit 0 ;;
+      *) echo "  invalid choice" ;;
+    esac
+  done
+}
+
+proxy_allow_set() {
+  sec=$(uci -q show tinyproxy 2>/dev/null | sed -n 's/^\(tinyproxy\.[^.]*\)\..*/\1/p' | head -1)
+  [ -n "$sec" ] || return 1
+  uci -q delete "${sec}.Allow"
+  uci add_list "${sec}.Allow=127.0.0.1"
+  uci add_list "${sec}.Allow=192.168.1.0/24"
+  uci add_list "${sec}.Allow=100.64.0.0/10"
+  # Curated header allowlist for Anonymous mode: drops Via/X-Forwarded-For/
+  # Forwarded/X-Real-IP/X-Tinyproxy and any other unexpected request headers.
+  uci -q delete "${sec}.Anonymous"
+  for h in Host User-Agent Accept Accept-Language Accept-Encoding Connection \
+           Cookie Referer Origin Content-Type Content-Length Range \
+           If-None-Match If-Modified-Since If-Match Cache-Control Pragma \
+           Upgrade-Insecure-Requests Sec-Fetch-Dest Sec-Fetch-Mode \
+           Sec-Fetch-Site Sec-Fetch-User Sec-Ch-Ua Sec-Ch-Ua-Mobile \
+           Sec-Ch-Ua-Platform TE Authorization; do
+    uci add_list "${sec}.Anonymous=$h"
+  done
+  uci set "${sec}.DisableViaHeader=1"
+  uci set "${sec}.XTinyproxy=0"
+  uci -q delete "${sec}.ViaProxyName"
+  uci -q delete "${sec}.Bind"
+  uci -q delete "${sec}.Listen"
+  uci set "${sec}.enabled=1"
+  uci set "${sec}.Port=$PROXY_PORT"
+  uci set "${sec}.LogLevel=Warning"
+  uci commit tinyproxy
+  return 0
+}
+
+proxy_firewall_ensure() {
+  existing=$(uci -q show firewall 2>/dev/null | grep "Allow-Tailnet-Proxy" | head -1 || true)
+  [ -n "$existing" ] && return 0
+  uci add firewall rule >/dev/null
+  s=$(uci -q show firewall | grep '^firewall.@rule\[' | tail -1 | cut -d= -f1)
+  uci set "${s}.name=Allow-Tailnet-Proxy"
+  uci set "${s}.proto=tcp"
+  uci set "${s}.src_ip=100.64.0.0/10"
+  uci set "${s}.dest_port=$PROXY_PORT"
+  uci set "${s}.target=ACCEPT"
+  uci set "${s}.family=ipv4"
+  uci commit firewall
+  /etc/init.d/firewall reload >/dev/null 2>&1 || true
+}
+
+proxy_menu() {
+  while :; do
+    echo
+    echo "=== Proxy / egress (hardened tinyproxy) ==="
+    echo "1) Setup hardened proxy (enable, strip headers, allow tailnet)"
+    echo "2) Status"
+    echo "3) Show active generated config"
+    echo "4) View proxy logs"
+    echo "5) Egress self-test (tailnet IP + WAN IP)"
+    echo "6) Restart / stop / disable proxy"
+    echo "7) Undo (restore pre-proxy defaults)"
+    echo "b) Back   q) Quit"
+    printf 'Select: '
+    read -r n
+    case "$n" in
+      1)
+        if ask "Enable hardened proxy on port $PROXY_PORT (LAN + tailnet, header-stripped)?"; then
+          if proxy_allow_set; then
+            proxy_firewall_ensure
+            /etc/init.d/tinyproxy enable >/dev/null 2>&1
+            /etc/init.d/tinyproxy restart >/dev/null 2>&1
+            sleep 1
+            echo "  Proxy enabled. Listening on all interfaces; WAN port $PROXY_PORT is closed by firewall"
+            echo "  except tailnet 100.64.0.0/10 and LAN 192.168.1.0/24."
+            echo "  On your device set HTTP proxy to <tailscale-IP-of-G416>:$PROXY_PORT"
+            echo "  (or use Tailscale exit node instead - no proxy settings needed)."
+            /etc/init.d/tinyproxy status 2>&1 || true
+          else
+            echo "  Could not find tinyproxy UCI section."
+          fi
+          pause
+        fi
+        ;;
+      2)
+        cmd_log "Proxy status" sh -c '
+          /etc/init.d/tinyproxy enabled && echo "enabled on boot: yes" || echo "enabled on boot: no"
+          /etc/init.d/tinyproxy status 2>&1 || true
+          netstat -ltn 2>/dev/null | grep ":$PROXY_PORT " || true
+          uci show tinyproxy 2>/dev/null | grep -E "enabled|Port|DisableViaHeader|XTinyproxy|Allow|Anonymous" | head -50
+        '
+        ;;
+      3) cmd_log "Generated tinyproxy config ($PROXY_CONF)" sh -c '[ -f "$1" ] && grep -v "^#" "$1" | grep -v "^$" || echo "not generated yet"' _ "$PROXY_CONF" ;;
+      4) cmd_log "Proxy log" sh -c '[ -f "$1" ] && tail -40 "$1" || echo "no log file"; logread -e tinyproxy | tail -20' _ "$PROXY_LOG" ;;
+      5)
+        if ask "Run egress self-test (contacts external echo services)?"; then
+          echo
+          echo "  tailnet IPv4 : $(tailscale ip -4 2>/dev/null || echo none)"
+          echo "  LAN IPv4     : $(uci -q get network.lan.ipaddr 2>/dev/null || echo 192.168.1.1)"
+          echo "  ppp0 IPv4    : $(ip -4 addr show dev ppp0 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 || echo none)"
+          echo "  WAN IP seen externally (via direct HTTPS):"
+          wget -qO- -T 8 https://ifconfig.me 2>/dev/null || echo "  (could not reach ifconfig.me)"
+          echo
+          echo "  WAN IP seen via local proxy:"
+          if [ -s "$PROXY_CONF" ] || netstat -ltn 2>/dev/null | grep -q ":$PROXY_PORT "; then
+            env http_proxy="http://127.0.0.1:$PROXY_PORT" wget -qO- -T 8 http://ifconfig.me 2>/dev/null \
+              || echo "  (could not complete proxy request; check proxy logs)"
+          else
+            echo "  (proxy not listening; run Setup first)"
+          fi
+          echo
+          pause
+        fi
+        ;;
+      6)
+        echo
+        echo "1) Restart proxy   2) Stop proxy   3) Disable on boot   b) Back"
+        printf 'Select: '
+        read -r n2
+        case "$n2" in
+          1) /etc/init.d/tinyproxy restart; /etc/init.d/tinyproxy status 2>&1 || true; pause ;;
+          2) /etc/init.d/tinyproxy stop; echo "  proxy stopped"; pause ;;
+          3) /etc/init.d/tinyproxy disable; echo "  proxy disabled on boot"; pause ;;
+        esac
+        ;;
+      7)
+        if ask "Disable proxy and restore LAN-only defaults (undo)?"; then
+          sec=$(uci -q show tinyproxy 2>/dev/null | sed -n 's/^\(tinyproxy\.[^.]*\)\..*/\1/p' | head -1)
+          if [ -n "$sec" ]; then
+            uci set "${sec}.enabled=0"
+            uci -q delete "${sec}.Anonymous"
+            uci -q delete "${sec}.DisableViaHeader"
+            uci -q delete "${sec}.XTinyproxy"
+            uci -q delete "${sec}.Allow"
+            uci add_list "${sec}.Allow=127.0.0.1"
+            uci add_list "${sec}.Allow=192.168.1.0/24"
+            uci set "${sec}.Listen=192.168.1.1"
+            uci set "${sec}.Bind=192.168.1.1"
+            uci commit tinyproxy
+          fi
+          for s in $(uci -q show firewall | grep 'name=Allow-Tailnet-Proxy' | cut -d= -f1 | sed 's/\.name$//'); do
+            uci delete "$s"
+          done
+          uci commit firewall
+          /etc/init.d/firewall reload >/dev/null 2>&1 || true
+          /etc/init.d/tinyproxy stop >/dev/null 2>&1 || true
+          /etc/init.d/tinyproxy disable >/dev/null 2>&1 || true
+          echo "  Restored pre-proxy defaults; proxy off."
+          pause
+        fi
+        ;;
+      b|B) return ;;
+      q|Q) exit 0 ;;
+      *) echo "  invalid choice" ;;
+    esac
+  done
 }
 
 diagnostics_menu() {
@@ -30,72 +336,21 @@ diagnostics_menu() {
     echo "4) WiFi status"
     echo "5) Disk and memory"
     echo "6) Recent PPP/log lines"
+    echo "7) LTE events / watchdog / fail snapshots"
     echo "b) Back   q) Quit"
     printf 'Select: '
     read -r n
     case "$n" in
-      1) example_and_run "LTE status and signal" 'uci show g416_lte.settings.apn; /etc/init.d/g416_lte enabled; ip addr show ppp0 | grep inet; cat /tmp/g416_modem.cache; logread -e pppd | tail -20' ;;
-      2) example_and_run "SIM / AT quick check" 'sms_tool -t 3 -d /dev/ttyUSB0 at AT+CPIN?; sms_tool -t 3 -d /dev/ttyUSB0 at AT+CSQ' ;;
-      3) example_and_run "SMS inbox" 'sms_tool -t 5 -d /dev/ttyUSB0 recv -j' ;;
-      4) example_and_run "WiFi status" 'iw dev; uci show wireless | grep -E "ssid|disabled|encryption"' ;;
-      5) example_and_run "Disk and memory" 'df -h /overlay /mnt/data; free -m' ;;
-      6) example_and_run "Recent PPP/log lines" 'logread -e pppd | tail -40' ;;
+      1) cmd_log "LTE status and signal" sh -c 'uci show g416_lte.settings.apn; /etc/init.d/g416_lte enabled; ip addr show ppp0 | grep inet; cat /tmp/g416_modem.cache; logread -e pppd | tail -20' ;;
+      2) cmd_log "SIM / AT quick check" sh -c 'sms_tool -t 3 -d /dev/ttyUSB0 at AT+CPIN?; sms_tool -t 3 -d /dev/ttyUSB0 at AT+CSQ' ;;
+      3) cmd_log "SMS inbox" sh -c 'sms_tool -t 5 -d /dev/ttyUSB0 recv -j' ;;
+      4) cmd_log "WiFi status" sh -c 'iw dev; uci show wireless | grep -E "ssid|disabled|encryption"' ;;
+      5) cmd_log "Disk and memory" sh -c 'df -h /overlay /mnt/data; free -m' ;;
+      6) cmd_log "Recent PPP/log lines" sh -c 'logread -e pppd | tail -40' ;;
+      7) cmd_log "LTE events / watchdog / fail snapshots" sh -c 'echo "--- lte-events.log (tail 30) ---"; tail -30 /mnt/data/logs/lte-events.log 2>/dev/null || echo "no events yet"; echo "--- fail snapshots ---"; ls -1t /mnt/data/logs/lte-fail-*.txt 2>/dev/null | head -5 || echo none; echo "--- watchdog ---"; /usr/bin/g416-lte-watchdog --check 2>/dev/null || echo "watchdog not available"' ;;
       b|B) return ;;
       q|Q) exit 0 ;;
-      *) echo "invalid choice" ;;
-    esac
-  done
-}
-
-ensure_tailscaled() {
-  [ -S /var/run/tailscale/tailscaled.sock ] && return 0
-  echo "  Starting tailscaled daemon (needed before tailscale auth/status)..."
-  /etc/init.d/tailscale start >/dev/null 2>&1
-  i=0
-  while [ "$i" -lt 20 ]; do
-    [ -S /var/run/tailscale/tailscaled.sock ] && return 0
-    sleep 1
-    i=$((i + 1))
-  done
-  echo "  tailscaled socket not ready; check /etc/init.d/tailscale status"
-  return 1
-}
-
-tailscale_menu() {
-  while :; do
-    echo
-    echo "=== Tailscale ==="
-    echo "1) Authentication (tailscale up) - prints login URL"
-    echo "2) Status / IP"
-    echo "3) Wrap a Tailscale login URL in a QR SVG"
-    echo "0) Start tailscaled daemon"
-    echo "b) Back   q) Quit"
-    printf 'Select: '
-    read -r n
-    case "$n" in
-      1) ensure_tailscaled && example_and_run "Tailscale authentication" 'tailscale up' ;;
-      2) ensure_tailscaled && example_and_run "Tailscale status / IP" 'tailscale status; tailscale ip -4' ;;
-      3)
-        echo
-        echo "  Example pre-launch command (on device, needs CONFIG_PACKAGE_qrencode=y):"
-        echo '    mkdir -p /mnt/data; qrencode -t SVG -o /mnt/data/qr-tailscale-login.svg "<login-url>"; ln -sf /mnt/data/qr-tailscale-login.svg /www/qr-tailscale-login.svg'
-        echo "  (Host-side helper, not on device: python3 work/gen_qr.py '<login-url>' --out work/tailscale_login_qr.png)"
-        printf '  Paste Tailscale login URL (Enter to cancel): '
-        read -r url
-        [ -z "$url" ] && continue
-        if command -v qrencode >/dev/null 2>&1; then
-          mkdir -p /mnt/data
-          qrencode -t SVG -o /mnt/data/qr-tailscale-login.svg "$url" \
-            && ln -sf /mnt/data/qr-tailscale-login.svg /www/qr-tailscale-login.svg \
-            && echo "  QR written: /mnt/data/qr-tailscale-login.svg (/www/qr-tailscale-login.svg)"
-        else
-          echo "  qrencode not installed on device; use the host helper above or enable CONFIG_PACKAGE_qrencode=y in the next build."
-        fi
-        ;;
-      0) example_and_run "Start tailscaled daemon" '/etc/init.d/tailscale start' ;;
-      b|B) return ;;
-      q|Q) exit 0 ;;
-      *) echo "invalid choice" ;;
+      *) echo "  invalid choice" ;;
     esac
   done
 }
@@ -114,35 +369,37 @@ apps_menu() {
     printf 'Select: '
     read -r n
     case "$n" in
-      1) example_and_run "AdBlock status" '/etc/init.d/adblock status' ;;
-      2) example_and_run "Traffic accounting" 'nlbw -c json | head -c 400' ;;
-      3) example_and_run "ZeroTier status" '/etc/init.d/zerotier start; sleep 2; zerotier-cli status; zerotier-cli listnetworks' ;;
-      4) example_and_run "Regenerate WiFi QR codes" '/usr/bin/g416-wifi-qr' ;;
-      5) example_and_run "Backup settings to /mnt/data" 'mkdir -p /mnt/data/settings; sysupgrade -b /mnt/data/settings/g416-settings-backup.tar.gz' ;;
-      6) example_and_run "Restart LTE connection" '/etc/init.d/g416_lte restart; sleep 15; ip addr show ppp0 | grep inet' ;;
+      1) cmd_log "AdBlock status" sh -c '/etc/init.d/adblock status' ;;
+      2) cmd_log "Traffic accounting" sh -c 'nlbw -c json | head -c 400' ;;
+      3) cmd_log "ZeroTier status" sh -c '/etc/init.d/zerotier start; sleep 2; zerotier-cli status; zerotier-cli listnetworks' ;;
+      4) cmd_log "Regenerate WiFi QR codes" sh -c '/usr/bin/g416-wifi-qr' ;;
+      5) cmd_log "Backup settings to /mnt/data" sh -c 'mkdir -p /mnt/data/settings; sysupgrade -b /mnt/data/settings/g416-settings-backup.tar.gz' ;;
+      6) cmd_log "Restart LTE connection (may take 30-120s)" sh -c '/etc/init.d/g416_lte restart; ip addr show ppp0 | grep inet' ;;
       b|B) return ;;
       q|Q) exit 0 ;;
-      *) echo "invalid choice" ;;
+      *) echo "  invalid choice" ;;
     esac
   done
 }
 
 main() {
-  echo "=== G416 CLI launcher (curated, staged) ==="
+  echo "=== G416 CLI launcher ==="
   while :; do
     echo
     echo "1) Diagnostics"
-    echo "2) Tailscale (auth / QR / status)"
-    echo "3) Built-in apps"
+    echo "2) Tailscale / exit node"
+    echo "3) Proxy / egress"
+    echo "4) Built-in apps"
     echo "q) Quit"
     printf 'Select: '
     read -r n
     case "$n" in
       1) diagnostics_menu ;;
       2) tailscale_menu ;;
-      3) apps_menu ;;
+      3) proxy_menu ;;
+      4) apps_menu ;;
       q|Q) exit 0 ;;
-      *) echo "invalid choice" ;;
+      *) echo "  invalid choice" ;;
     esac
   done
 }

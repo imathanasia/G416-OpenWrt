@@ -1,5 +1,64 @@
 # Changelog — D-Link G416 A1 OpenWrt
 
+## v1.1 (public) — 2026-12-31
+
+Stability, LTE recovery, boot speed and storage release. Same base as v1.0 (OpenWrt 6.18 /
+Linux 6.18.71) with changes validated on a real G416 A1 across cold boots and flashes.
+
+### LTE recovery and watchdog
+
+* **New `g416-lte-watchdog` service** (`procd`-supervised): checks the `ppp0` link every 15 s and
+  real HTTP connectivity every 60 s; recovers with throttled backoff (60 s → 1 h).
+* **Layered recovery in `g416_lte`**: soft PDP redial (`AT+CGACT=0,1`) → radio cycle
+  (`AT+CFUN=0/1`, 5 min throttle) → full modem reset (`AT+CFUN=1,1`, 10 min throttle); captures
+  a fail snapshot (AT state + route + log tail) and keeps persistent event history in
+  `/mnt/data/logs/lte-events.log`.
+* **Boot no longer waits for LTE**: init is released early (`boot fast path`) and dial runs in
+  the background; data was up ~10 s after start in testing.
+* **Fixed AT/data checks**: `sms_tool -D` for `OK`, HTTP 204/200 checks instead of unsupported
+  `wget -t`; modem AT cache is written with a sleep after `pppd` stops so `?lteinfo` reliably
+  returns CSQ/CEREG/CGDCONT.
+* **WebUI Mobile/SIM refresh** now re-dials `pppd` directly (no unnecessary modem reset).
+* **Monotonic AT cache age**: `ts` is uptime-based and event lines carry `[+uptime]`, so the
+  boot-time clock (before NTP) no longer reports a bogus ~50-day cache age.
+
+### Boot, storage and logs
+
+* **Faster boot**: preinit failsafe wait 4 s → 2 s; `rtw89` loads `rtw8852a_fw.bin` directly
+  (~6.5 s earlier firmware load); kernel built with `-mtune=interaptiv`.
+* **`/mnt/data` auto-mount baked**: `/etc/config/fstab` mounts `ubi_data` (`/dev/ubi0_3`, 44 MiB
+  volume / 39 MiB usable) on every boot, including after `sysupgrade -n` and factory reset.
+  Logs, LTE state, backups and generated QRs survive updates.
+* **Log hygiene**: `cronloglevel=7`; `plex.direct` DNS-rebind allowlist; persistent rotating
+  `messages.log` (4 × 256 KB) plus `lte-events.log`.
+
+### Wi-Fi and networking
+
+* `rtw89` patches 005/100/102/103/106/133/141 and mac80211 614/616 built in.
+* `rtl8192fe` (2.4 GHz) cold-start hardware-ready guards improve boot reliability.
+* **Hardened tinyproxy defaults** (still disabled by default): `Via`/`X-Tinyproxy` header
+  stripping, explicit anonymous-header allowlist, LAN + tailnet allowlist.
+* **Opt-in `g416-net-tune`** helper (IRQ affinity / RPS tuning) is installed but not enabled.
+* CPUFreq clock ops are staged in DTS but **not enabled**; no frequency scaling in this release.
+
+### CLI and documentation
+
+* `g416-cli-menu` gained Tailscale setup (auth key, exit node, login-URL QR), hardened tinyproxy
+  egress setup/status, LTE event/fail-snapshot viewer; nothing is enabled automatically and no
+  key/state is baked into the image.
+* Documented the **`firstboot -y` quirk**: it removes `/overlay/work` while overlayfs is mounted,
+  so `/etc` writes (root password, SSH host keys) fail until the next boot. Always reboot after
+  `firstboot -y`.
+* Public image unchanged in privacy scope: public Wi-Fi defaults `G416-2G`/`G416-5G`
+  (`g416router`), root `g416admin`, public QRs only; no owner credentials, MACs, serials or
+  Tailscale keys.
+
+### Verified
+
+* Preflight `os-creation`: PASS + 5 known warnings. Live-verified on a G416 A1: LTE/NAT/DNS,
+  both Wi-Fi radios, WebUI/CGI, watchdog `data=ok`, `/mnt/data` mounted after flash, clean boot.
+* Images in `releases/`: sysupgrade `e01b2f58…`, stage1 initramfs `cbf62fb7…` (see `SHA256SUMS`).
+
 ## v1.0 (public) — 2026-12-27
 
 First public release. Several internal iterations came before it (working LTE + LAN router,
@@ -30,7 +89,7 @@ Highlights:
   `setenv sw_commit 1; saveenv; reset`.
 * Default credentials: `root` / `g416admin` (SSH & LuCI, change with `passwd`), Wi-Fi `G416-2G` /
   `G416-5G` / `g416router` (change in LuCI → Network → Wireless).
-* Public v1.0 files in `releases/v1.0/`: sysupgrade image `49e0af6b…` plus stage1 RAM-boot
+* Public v1.0 files in `releases/`: sysupgrade image `49e0af6b…` plus stage1 RAM-boot
   initramfs (`22431ee6…`) needed to install from stock; SHA256SUMS for both; newbie install guide
   `docs/install-from-stock.md` (4-pin UART header, 3.3 V USB-TTL, TFTP RAM boot, rollback).
 * Security/CVE hygiene: current OpenWrt 6.18 / Linux 6.18.71 verified against signed upstream hash,

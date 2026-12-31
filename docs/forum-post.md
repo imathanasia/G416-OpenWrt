@@ -1,15 +1,21 @@
-# Current OpenWrt 6.18 for the D-Link G416 A1 (RTL9607C / 4G LTE) — v1.0
+# Current OpenWrt 6.18 for the D-Link G416 A1 (RTL9607C / 4G LTE) — v1.1
 
 ![D-Link G416 running OpenWrt](https://raw.githubusercontent.com/ImAthanasia/G416-OpenWrt/main/images/logo-g416.svg)
 
 **Repo:** https://github.com/imathanasia/G416-OpenWrt
-**Release (v1.0):** https://github.com/imathanasia/G416-OpenWrt/releases/tag/v1.0
+**Release (v1.1):** https://github.com/imathanasia/G416-OpenWrt/releases/tag/v1.1
 Project and packaging by [@ImAthanasia](https://github.com/ImAthanasia).
 
 I rebuilt current OpenWrt for the **D-Link G416 A1** ("Eagle Pro AI AX1500 4G"), a Realtek
 RTL9607C/RTL8198D MIPS box with a Quectel EG060V-EAAA Cat 6 LTE modem. Stock firmware was old and
 closed; the hardware is still capable. This is now a daily-use router here, with LTE, Wi-Fi, LAN,
 LuCI, and a custom dashboard all working. Every number below was read off a real unit.
+
+**v1.1 update (2026-12-31):** self-healing LTE watchdog with layered recovery (PDP redial → radio
+cycle → modem reset) and backoff, background LTE boot, faster boot (preinit 2 s, direct rtw89
+firmware load, `-mtune=interaptiv`), Wi-Fi reliability patches, `/mnt/data` auto-mount baked into
+fstab, hardened tinyproxy defaults, extended CLI menu, and AT-cache/cache-age fixes. Full list in
+[`CHANGELOG.md`](https://github.com/imathanasia/G416-OpenWrt/blob/main/CHANGELOG.md).
 
 ## Hardware (from `/proc/cpuinfo`, `/proc/mtd`, `iw`, `lsusb`)
 
@@ -68,7 +74,7 @@ only). Full noob-friendly guide:
 
 ## Known limitations
 
-IPv4-only LTE (no IPv6 default route), small factory overlay (use `/mnt/data`, ~36 MB free),
+IPv4-only LTE (no IPv6 default route), small factory overlay (use `/mnt/data`, ~34 MB free),
 cold-boot LTE recovery can take ~1–2 minutes if the modem latches a roaming operator. No attended
 sysupgrade — flash releases from this repository instead. Happy to answer questions and take
 field reports on other SIMs/regions.

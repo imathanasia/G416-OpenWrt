@@ -1,36 +1,38 @@
-# G416 change cookbook
+# G416 change cookbook (public)
 
-One edit → one place → one test → one bake. All paths are relative to
-`/root/projects/g416-firmware/work/openwrt-build/files/` unless noted.
-Staged `files/` overrides the squashfs; `files/etc/uci-defaults/99-g416-branding.sh`
-sets UCI at first boot; `/tmp/sysupgrade.tgz` on the router can override
-`etc/config/network` for the lab link during `-n` flash.
+One edit → one place → one test → one bake. The full OpenWrt build tree, preflight/rollback
+tooling and NAND dumps are kept outside this repository (only public staged files and the
+resulting release images are published). Paths below are relative to a full local build tree
+(`files/` is mirrored in `work/files/` here). Staged `files/` overrides the squashfs;
+`files/etc/uci-defaults/*` set UCI at first boot. For a normal upgrade flash a release image;
+this page is for building from source or hand-patching a running unit.
 
-LAN is permanently 192.168.1.1/24; lab access from pve via `enx00e04c682d12` `192.168.1.2/32` + host route `192.168.1.1/32`.
-Preview: `http://<tailnet-ip>:8091` (WebUI), `http://<tailnet-ip>:7681` (ttyd).
-Baked LAN default is `192.168.1.1/24` — do NOT add `192.168.1.2/24`
-to the pve USB LAN; `192.168.1.1` is the home gateway on `vmbr0`.
+## What to change
 
-| What to change | File(s) to edit | Quick test (live, no rebuild) | Undo |
+| What to change | File(s) | Quick test | Undo |
 |---|---|---|---|
-| CLI menu items / examples / Tailscale QR | `usr/bin/g416-cli-menu` | `printf '2\n2\ny\nb\nq\n' \| g416-cli-menu`; QR option 3 writes `/mnt/data/qr-tailscale-login.svg` | restore prior script from build backup |
-| Dynamic WiFi QR | `usr/bin/g416-wifi-qr` | `g416-wifi-qr` → `/mnt/data/qr-G416-*.svg` + `/www` symlinks | per-file symlink removal |
-| Static project WebUI / branding / warning | `www/g416.html` | `curl http://<tailnet-ip>:8091/g416.html` | keep a copy before edit |
-| LED map page / diagnostic text | `www/ledmap.html`, `www/cgi-bin/g416-led`, `/etc/g416-ledmap.notes` (user data, overlay) | `/cgi-bin/g416-led?status` | restore file |
-| LuCI LED view | `www/luci-static/resources/view/g416_ledmap.js` | LuCI Services → G416 LED / GPIO map | restore file |
-| Untangled iframe view | `www/luci-static/resources/view/untangled.js`, `usr/share/luci/menu.d/luci-app-untangled.json` | LuCI Services → UnTangled | restore file |
-| Untangled branding / repo link | `www/untangled/index.html`, `www/untangled/assets/index-*.js` (literal text substitutions only) | `curl .../untangled/`; login with `root` / blank | restore file |
-| uhttpd CGI / ubus / LuCI dispatch | `etc/config/uhttpd` (keep `cgi_prefix /cgi-bin`, `ubus_prefix /ubus`, NO `lua_prefix` — LuCI is ucode) | `curl -X POST .../ubus` login → 200; `/cgi-bin/luci` → 403 login page | restore file + `/etc/init.d/uhttpd restart` |
-| Login/theme branding, LAN default, services | `etc/uci-defaults/99-g416-branding.sh`, `etc/config/network`, `etc/config/wireless` | `uci show luci.main proton2025.settings` | revert UCI or restore `/rom/etc/config/*` |
-| MOTD (3 banners → 2) | `etc/profile.d/00-passwordless-root.sh.hush` (empty marker disables the warning; keep `/etc/banner` + `10-g416-motd.sh` Tux) | login via ttyd | remove `.hush` |
-| Firmware packages (qrencode, tailscale, etc.) | `work/openwrt-build/.config` (`CONFIG_PACKAGE_libqrencode=y`, `CONFIG_PACKAGE_qrencode=y` required together) | `make -j12`, check `.manifest` | `.config.bak-*` |
+| `/mnt/data` mount for logs/state/backups | `etc/config/fstab` (`ubi0_3` → `/mnt/data`, `fstype=ubifs`) | `mount \| grep /mnt/data`; `df -h /overlay /mnt/data`; survives `firstboot`/`sysupgrade -n` | restore prior `/etc/config/fstab`, `umount /mnt/data` |
+| LTE dial / recovery / AT cache | `target/linux/realtek/base-files/etc/init.d/g416_lte` | `sh -n`; `/usr/bin/g416-lte-watchdog --check`; `tail /mnt/data/logs/lte-events.log`; `g416-cli-menu` → Diagnostics → LTE | restore prior script; disable watchdog |
+| LTE watchdog + backoff | `usr/bin/g416-lte-watchdog`, `etc/init.d/g416_lte_watchdog`, `etc/uci-defaults/99-g416-lte-watchdog.sh` | `--check`; kill `pppd` on a test unit and watch recovery | `/etc/init.d/g416_lte_watchdog disable; stop` |
+| WebUI Mobile/SIM refresh | `www/cgi-bin/g416` (`modem_query`), `www/lte.html` | `wget -qO- -T 25 http://127.0.0.1/cgi-bin/g416?lteinfo` | restore file |
+| Live status / cache age | `www/cgi-bin/g416` (`?stat`), `www/g416.html` | `curl http://192.168.1.1/cgi-bin/g416?stat` | restore file |
+| CLI menu | `usr/bin/g416-cli-menu` | `printf '1\nq\n' \| g416-cli-menu` (device only) | restore prior script |
+| Dynamic Wi-Fi QR | `usr/bin/g416-wifi-qr` | `g416-wifi-qr` → `/mnt/data/qr-*.svg` + `/www` symlinks | remove symlinks/files |
+| Hardened tinyproxy defaults | `etc/config/tinyproxy` (disabled by default) | `uci show tinyproxy` on device; enable only from CLI menu | restore `/rom/etc/config/tinyproxy` |
+| uhttpd / LuCI dispatch | `etc/config/uhttpd` (keep `cgi_prefix /cgi-bin`, `ubus_prefix /ubus`, no `lua_prefix` for ucode LuCI) | `/cgi-bin/luci` → login page; `POST /ubus` → 200 | restore file + `/etc/init.d/uhttpd restart` |
+| LED map page | `www/ledmap.html`, `www/cgi-bin/g416-led`, `www/luci-static/resources/view/g416_ledmap.js` | `/cgi-bin/g416-led?status` | restore file |
+| Untangled | `www/untangled/`, `www/luci-static/resources/view/untangled.js`, `usr/share/luci/menu.d/luci-app-untangled.json` | `/untangled/` | restore files |
+| Branding / defaults | `etc/uci-defaults/99-g416-branding.sh`, `99-g416-app-defaults.sh`, `etc/config/network`, `etc/config/wireless` | `uci show luci.main proton2025.settings` | revert UCI or restore `/rom/etc/config/*` |
+| Log hygiene | `etc/uci-defaults/98-g416-log-hygiene.sh` (`cronloglevel=7`, `rebind_domain=plex.direct`) | `uci get system.@system[0].cronloglevel` | revert UCI |
+| Log archiving | `usr/bin/g416-log-archive`, `etc/crontabs/root` (`*/5`), `usr/bin/g416-led-status` (`* * * * *`) | `tail /mnt/data/logs/messages.log` | remove cron entries |
+| Optional IRQ/RPS tuning | `usr/bin/g416-net-tune` (manual/opt-in, not enabled) | `g416-net-tune --check` | do not run it |
 
-## Bake & flash (only when needed)
+## Build (maintainer recipe; full tree not included here)
 
 ```sh
-cd /root/projects/g416-firmware/work/openwrt-build
+cd work/openwrt-build
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY make -j12 \
-  > /root/projects/g416-firmware/work/<name>-build.log 2>&1
+  > ../../work/build.log 2>&1
 python3 ../safe_update_preflight/safe_update_preflight.py --mode os-creation \
   --image bin/targets/realtek/rtl960x/openwrt-realtek-rtl960x-dlink_g416_install-squashfs-sysupgrade.bin \
   --sha256sums bin/targets/realtek/rtl960x/sha256sums \
@@ -40,34 +42,45 @@ python3 ../safe_update_preflight/safe_update_preflight.py --mode os-creation \
   --report ../safe_update_preflight/last_os_creation.json
 ```
 
-Flash over pve USB LAN (`192.168.1.2/32` → `192.168.1.1/32`), keeping LAN 1.x; no 4.x override
-while baking everything else:
+Verify the built rootfs before publishing: `unsquashfs` the sysupgrade `root`, confirm the expected
+config/scripts, public Wi-Fi defaults (`G416-2G`/`G416-5G`/`g416router`) and public QRs, and that no
+APK/state/credentials/keys are present. Requires `util-linux`/`squashfs-tools`.
 
+## Flash
+
+LAN is `192.168.1.1/24`; keep it. On the router:
 ```sh
-# on router: tar -czf /tmp/sysupgrade.tgz -C / etc/config/network etc/g416-ledmap.notes
-sysupgrade -n -v /tmp/fw.bin          # BusyBox has no nohup; run directly, expect disconnect
+sysupgrade -n -v /tmp/fw.bin     # BusyBox has no nohup; expect disconnect and reboot
 ```
+On boot, check `mount | grep /mnt/data`, `/usr/bin/g416-lte-watchdog --check`, and WebUI/`?stat`.
+If old overlay files shadow the new image, `firstboot -y` can clear them — **but always `reboot -f`
+immediately after `firstboot -y`**: while mounted, it removes `/overlay/work` and breaks overlayfs
+copy-up (`/etc` writes fail, root password stays empty, dropbear has no host keys). The next boot
+recreates `/overlay/work` and re-runs first-boot defaults (`g416admin` root hash, SSH keys).
+Serial console `ttyS0`/USB-TTL works for recovery (send a newline to wake login).
 
-First post-boot step: `wifi down; iw dev` (must be empty). If Orange PPP has no data,
-`g416_lte restart` re-registers Play. Rollback: serial `setenv sw_commit 1; saveenv; reset`.
+Rollback: serial U-Boot `setenv sw_commit 1; saveenv; reset` (OEM Bank 1 untouched).
 
 ## Storage reality
-- `ubi0_0` overlay 3.3 MiB (1.0M free), `ubi0_3` `/mnt/data` 44.1 MiB (35.8M free),
-  12 LEBs (1.4 MiB) free UBI pool, squashfs `ubi_r0` 35.1 MiB (~5.3 MiB headroom
-  over the 29.8 MiB image). Keep bulk data on `/mnt/data` + symlinks; do not pull
-  `ubi_app` into overlay. See `research/NAND_USAGE_EVALUATION.md`.
 
-Power plug (Tasmota): store the plug address privately; DHCP reservations can change.
+- `rootfs_data` overlay: 3.3 MiB volume (~1.0 MB free) — UCI configs and small files only.
+- `ubi_data`: 44.1 MiB volume (39 MiB usable, ~34 MB free) → `/mnt/data` via baked `/etc/config/fstab`;
+  logs, LTE state, backups, generated QRs. Survives `sysupgrade -n` and factory reset.
+- `ubi_r0` rootfs: 35.1 MiB squashfs (~5.3 MB headroom over the ~29.8 MB image); `ubi_k0` 10 MiB;
+  `ubi_Config`/`ubi_mydlink`/`ubi_app` retained so the device's update guard accepts upgrades.
+- Do not put bulk data in the overlay; use `/mnt/data` and symlinks.
 
-Modem AT recovery (stock `3g-modemchk-restart` equivalent): `insmod /root/projects/g416-firmware/work/mdm_pwr/mdm_pwr.ko hold=8000` (GPIO 60 = chip1 bit28 low 8s → high, kernel hog owns it). Never keep important artifacts in `/tmp` on rea — wiped every boot by `/usr/lib/tmpfiles.d/tmp.conf:11` (`D /tmp 1777 root root -`); keep them under `/root/projects`.
+## Known behavior notes (v1.1)
 
-## Private WiFi settings (2026-12-26)
-Present WiFi config (SSIDs/keys) and QR PNGs are stored in `private/` (mode 700/600), NOT in the build tree.
-Staged tree uses placeholders `G416-PLACEHOLDER` / `CHANGE_ME_WIFI_KEY` and has no `files/www/qr*.png`.
-For a private default build, copy from `private/` into the build tree before `make` (see `private/README.md`);
-never publish `private/` or those files.
-
-
-## Handling rule (2026-12-26)
-- Never print secrets (WiFi keys, passwords, session tokens) in commands or output. Inspect masked; store real values only in `private/` (mode 700/600).
-- After every change update `research/WORKLOG.md`, `research/DECISIONS.md`, `research/HISTORY_INDEX.md`, and `RESUME_LATEST.md`.
+- LTE dials in the background after early init release; cold boot can take up to ~1–2 minutes if the
+  modem latches a roaming operator. The watchdog checks every 15 s (link) / 60 s (HTTP) and retries
+  with backoff 60 s → 1 h; `g416_lte` recovery is layered (PDP redial → radio cycle → full reset) and
+  rate-limited. Event history is in `/mnt/data/logs/lte-events.log`.
+- AT cache `/tmp/g416_modem.cache` `ts` is **uptime seconds**, not wall clock, so pre-NTP clock skew
+  cannot produce a bogus cache age. `lte-events.log` lines carry `[+uptime]`.
+- `modem_query` in the CGI pauses 1 s after stopping `pppd` before its AT batch, so CSQ/CEREG/CGDCONT
+  are populated on the first try.
+- LTE is IPv4-only (PPP `noipv6`); the odhcpd "No default route" warning is harmless.
+- CPUFreq clock ops are staged but disabled; `g416-net-tune` is opt-in only.
+- Never publish owner-specific WiFi credentials/QRs, MACs, serials, Tailscale keys/state, or
+  `/mnt/data` contents.

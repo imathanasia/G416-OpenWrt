@@ -1,6 +1,6 @@
 #!/bin/sh
-# G416 app defaults: keep optional daemons off until user enables them;
-# public build: keep both radios enabled by default.
+# G416 app defaults (D662): keep optional daemons off until user enables them;
+# public build: keep both radios enabled by default (D702).
 uci set wireless.radio0.disabled='0'
 uci set wireless.radio1.disabled='0'
 uci commit wireless

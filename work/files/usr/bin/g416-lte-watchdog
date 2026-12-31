@@ -1,0 +1,121 @@
+#!/bin/sh
+# G416 LTE watchdog (supervised by procd): checks link every 15s, data every 60s,
+# and runs the layered recovery in /etc/init.d/g416_lte with backoff.
+LOCK=/var/lock/g416_lte.lock
+LOG=/mnt/data/logs/lte-events.log
+FAILS=/tmp/g416_lte.wd.fails
+NEXT=/tmp/g416_lte.wd.next
+
+logev() {
+	logger -t g416_lte_watchdog "$*"
+	[ -d /mnt/data/logs ] || mkdir -p /mnt/data/logs 2>/dev/null
+	printf '[+%ss] %s watchdog: %s\n' "$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)" "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null
+}
+
+link_data_ok() {
+	wget -q -O /dev/null -T 8 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null && return 0
+	wget -q -O /dev/null -T 8 http://detectportal.firefox.com/success.txt 2>/dev/null && return 0
+	return 1
+}
+
+status_line() {
+	local pppd_ok=0 inet_ok=0 route_ok=0
+	pidof pppd >/dev/null 2>&1 && pppd_ok=1
+	ip addr show dev ppp0 2>/dev/null | grep -q 'inet ' && inet_ok=1
+	ip route show default 2>/dev/null | grep -q 'dev ppp0' && route_ok=1
+	printf 'pppd=%s ppp_inet=%s default_route=%s' "$pppd_ok" "$inet_ok" "$route_ok"
+	if [ "$pppd_ok" = 1 ] && [ "$inet_ok" = 1 ] && [ "$route_ok" = 1 ]; then
+		link_data_ok && printf ' data=ok\n' || printf ' data=fail\n'
+	else
+		printf ' data=n/a\n'
+	fi
+}
+
+trigger_recovery() {
+	local fails now next delay
+	fails=$(cat "$FAILS" 2>/dev/null || echo 0)
+	now=$(date +%s)
+	next=$(cat "$NEXT" 2>/dev/null || echo 0)
+	if [ "$now" -lt "$next" ]; then
+		logev "recovery deferred ($((next - now))s remaining after $fails failed attempts)"
+		return 0
+	fi
+	logev "triggering LTE recovery (previous failures=$fails)"
+	if /etc/init.d/g416_lte start >/dev/null 2>&1; then
+		echo 0 > "$FAILS"
+		echo 0 > "$NEXT"
+		logev "recovery succeeded"
+		return 0
+	fi
+	fails=$((fails + 1))
+	echo "$fails" > "$FAILS"
+	case "$fails" in
+		1) delay=60 ;;
+		2) delay=120 ;;
+		3) delay=300 ;;
+		4) delay=600 ;;
+		5) delay=1800 ;;
+		*) delay=3600 ;;
+	esac
+	echo $(( $(date +%s) + delay )) > "$NEXT"
+	logev "recovery failed; next attempt in ${delay}s"
+	return 1
+}
+
+case "${1:-}" in
+	--check)
+		desc=$(status_line)
+		fails=$(cat "$FAILS" 2>/dev/null || echo 0)
+		next=$(cat "$NEXT" 2>/dev/null || echo 0)
+		now=$(date +%s)
+		left=$((next - now))
+		[ "$left" -lt 0 ] && left=0
+		echo "LTE watchdog: $desc; failed_attempts=$fails; next_retry_in=${left}s"
+		[ -d "$LOCK" ] && echo "LTE operation currently in progress (lock present)"
+		exit 0
+		;;
+esac
+
+bad_link=0
+bad_data=0
+tick=0
+while :; do
+	sleep 15
+	if [ -d "$LOCK" ]; then
+		bad_link=0
+		bad_data=0
+		continue
+	fi
+	tick=$((tick + 1))
+	pppd_ok=0
+	inet_ok=0
+	route_ok=0
+	pidof pppd >/dev/null 2>&1 && pppd_ok=1
+	ip addr show dev ppp0 2>/dev/null | grep -q 'inet ' && inet_ok=1
+	ip route show default 2>/dev/null | grep -q 'dev ppp0' && route_ok=1
+	if [ "$pppd_ok" != 1 ] || [ "$inet_ok" != 1 ] || [ "$route_ok" != 1 ]; then
+		bad_link=$((bad_link + 1))
+		bad_data=0
+		if [ "$bad_link" -ge 2 ]; then
+			logev "link down (pppd=$pppd_ok inet=$inet_ok route=$route_ok)"
+			trigger_recovery
+			bad_link=0
+			tick=0
+		fi
+		continue
+	fi
+	bad_link=0
+	if [ "$tick" -eq 1 ] || [ $((tick % 4)) -eq 0 ]; then
+		if link_data_ok; then
+			bad_data=0
+		else
+			bad_data=$((bad_data + 1))
+			logev "data check failed while ppp0 up ($bad_data/2)"
+			if [ "$bad_data" -ge 2 ]; then
+				trigger_recovery
+				bad_data=0
+				tick=0
+			fi
+		fi
+	fi
+done
