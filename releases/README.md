@@ -20,8 +20,8 @@
   root `g416admin` (change with `passwd`); WebUI `/g416.html`, `/lte.html`, `/ledmap.html`,
   `/cgi-bin/luci`, `/untangled/`.
 - **Sanitized**: no owner MAC/Wi-Fi secrets/serials/Tailscale keys or state.
-- **Verified**: preflight `os-creation` PASS + 5 known warnings; rootfs inspected; private
-  v1.4 (same source) live-tested on a real G416 A1 (LTE/NAT/DNS, Wi-Fi, WebUI, watchdog).
+- **Verified**: built and checked before release; tested on a real G416 A1 (LTE/NAT/DNS,
+  Wi-Fi, WebUI, watchdog).
 - **Note**: if you run `firstboot -y` on a live system, reboot before expecting `/etc` writes or
   SSH to work; see `../docs/limitations.md`.
 

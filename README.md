@@ -133,7 +133,7 @@ traffic. Details and package audit table in
 * No IPv6 on LTE (PPP is IPv4-only); LAN IPv4 routing is the supported path.
 * Overlay is small (factory 3.3 MB, ~1 MB free); logs and bulk data live on `/mnt/data`
   (auto-mounted from `ubi_data`, ~34 MB free), which survives updates and factory reset.
-* Public release images carry the default Wi-Fi credentials above; build a private/custom image
+* Public release images carry the default Wi-Fi credentials above; build a custom image
   to bake your own SSID/key (never publish your credentials).
 * Root default password is `g416admin` (SSH/LuCI) — change it with `passwd` on first boot.
 * If you reset config with `firstboot -y` while running, **reboot before expecting `/etc` writes or SSH**:

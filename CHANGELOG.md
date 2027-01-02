@@ -52,11 +52,8 @@ Security and LTE-reliability release. Same OpenWrt 6.18 / Linux 6.18.71 base as 
 
 ### Verified
 
-* Built with `make -j12`; preflight `os-creation`: PASS + 5 known warnings; `unsquashfs`
-  verified fixed package versions, LTE scripts, public Wi-Fi defaults/QRs, no private data.
-* Live-tested on a G416 A1: single Refresh ~4 s / one restart, concurrent Refresh handled,
-  Reconnect LTE ~7 s, kill-pppd auto-recovery ~36 s, USB reset recovery ~25 s, real
-  AT-not-ready USB-reset recovery, CLI restart ~9 s, clean reboot persistence.
+* Built and checked before release; verified on a G416 A1 (LTE, Wi-Fi, WebUI, watchdog
+  recovery, manual Refresh/Reconnect, clean reboot).
 * Images in `releases/`: sysupgrade `9fff3ca2…`, stage1 initramfs `f9c62205…`
   (see `SHA256SUMS`).
 
