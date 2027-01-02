@@ -84,3 +84,14 @@ Rollback: serial U-Boot `setenv sw_commit 1; saveenv; reset` (OEM Bank 1 untouch
 - CPUFreq clock ops are staged but disabled; `g416-net-tune` is opt-in only.
 - Never publish owner-specific WiFi credentials/QRs, MACs, serials, Tailscale keys/state, or
   `/mnt/data` contents.
+
+## v1.2 package/security baseline (2027-01-02)
+
+- Fixed package versions baked: procd `2026.12.14~e9c33ebe`, ustream-ssl/libustream
+  `2026.12.16~56be6cb4`, iwinfo/libiwinfo `2026.12.16~fddb8642` (see CHANGELOG for
+  advisories). rpcd/libubox/cgi-io/hostapd APuP/odhcpd hostname escaping already fixed in
+  the earlier base.
+- Kernel 6.18.71 remains the latest 6.18 longterm as of 2027-01-02. Two realtek driver fixes
+  are carried in-tree: RTL9607 thermal sign extension (`sign_extend32(val, 18) >> 10`;
+  negative °C must not trip the 105 °C critical shutdown) and `clk-rtl83xx` clearing
+  `rtcl_ccu` after `kfree()` on early-probe failure.

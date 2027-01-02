@@ -1,5 +1,65 @@
 # Changelog — D-Link G416 A1 OpenWrt
 
+## v1.2 (public) — 2027-01-02
+
+Security and LTE-reliability release. Same OpenWrt 6.18 / Linux 6.18.71 base as v1.1.
+
+### Security package updates (OpenWrt advisories)
+
+* **procd** `2026.11.03~fb611687` → `2026.12.14~e9c33ebe` — fixes
+  [GHSA-prm4-4v9v-r56r](https://github.com/openwrt/openwrt/security/advisories/GHSA-prm4-4v9v-r56r)
+  (high: unprivileged `hotplug.*` callers could run commands as root) and
+  [GHSA-mj72-jhc6-x82j](https://github.com/openwrt/openwrt/security/advisories/GHSA-mj72-jhc6-x82j)
+  (medium: forged uevents with CAP_NET_ADMIN could run code as root).
+* **ustream-ssl / libustream-mbedtls** `2026.03.01~99f1c0db-r1` → `2026.12.16~56be6cb4`
+  — fixes [GHSA-w2jm-pvcf-5gwp](https://github.com/openwrt/openwrt/security/advisories/GHSA-w2jm-pvcf-5gwp)
+  (medium: HTTP client could send requests/credentials to a server whose certificate does
+  not match the hostname).
+* **iwinfo / libiwinfo** `2026.05.26~66bdd1a0` → `2026.12.16~fddb8642` — fixes
+  [GHSA-43f3-wqwg-9588](https://github.com/openwrt/openwrt/security/advisories/GHSA-43f3-wqwg-9588)
+  (medium: stack buffer overflow in rpcd when a Wi-Fi scan returns 324+ BSS entries).
+* Already fixed or not applicable in this image: rpcd (session-ID and ACL-symlink fixes
+  present), libubox, cgi-io (download path canonicalization present), hostapd APuP fix
+  (APuP not enabled), odhcpd hostname escaping (DHCPv6 FQDN lease-file/XSS injection
+  mitigated; `statefiles_escape_hostname()` present). Kernel 6.18.71 was still the latest
+  6.18 longterm as of 2027-01-02.
+
+### LTE reconnect and watchdog hardening
+
+* WebUI Mobile/SIM **Refresh** now issues one combined AT+SMS query (single PPP pause)
+  instead of two back-to-back pauses; buttons are disabled while an action is running.
+* Backend modem query now takes an immediate-busy lock (duplicate requests return
+  `modem busy` instead of queuing restarts), waits for `AT` `OK` after stopping PPP, cleans
+  up `chat` children, starts `pppd` with the existing chat script, and waits for both
+  `ppp0` inet and default route before reporting success. A short cache (8 s AT / 10 s SMS)
+  keeps rapid clicks from restarting a healthy PPP link; old pages calling `lteinfo` + `sms`
+  only pause PPP once.
+* `g416_lte` now stops existing PPP/chat *before* touching AT, fails fast on a live lock,
+  overrides `restart` to the safe `start` path, and has a throttled USB reset fallback
+  (`usbreset 2c7c:6004`) when AT remains unreachable (e.g. modem stuck in data mode).
+* Data checks use `wget -4 --no-proxy` with four endpoints including direct
+  `http://1.1.1.1/` as a DNS-independent fallback.
+* Watchdog counts recovery attempts per incident with backoff (60 s → 1 h), and resets
+  counters only after 10 minutes of stable data; recovery events are logged with attempt
+  numbers and `[+uptime]` prefixes in `/mnt/data/logs/lte-events.log`.
+
+### Hardware / kernel driver fixes
+
+* RTL9607 thermal sensor sign extension (`sign_extend32(val, 18) >> 10`) so negative
+  temperatures are not read as 255 °C and do not trip the 105 °C critical shutdown
+  (OpenWrt PR #28240).
+* `clk-rtl83xx`: clear `rtcl_ccu` after freeing it on early probe failure (OpenWrt PR #28239).
+
+### Verified
+
+* Built with `make -j12`; preflight `os-creation`: PASS + 5 known warnings; `unsquashfs`
+  verified fixed package versions, LTE scripts, public Wi-Fi defaults/QRs, no private data.
+* Live-tested on a G416 A1: single Refresh ~4 s / one restart, concurrent Refresh handled,
+  Reconnect LTE ~7 s, kill-pppd auto-recovery ~36 s, USB reset recovery ~25 s, real
+  AT-not-ready USB-reset recovery, CLI restart ~9 s, clean reboot persistence.
+* Images in `releases/`: sysupgrade `9fff3ca2…`, stage1 initramfs `f9c62205…`
+  (see `SHA256SUMS`).
+
 ## v1.1 (public) — 2026-12-31
 
 Stability, LTE recovery, boot speed and storage release. Same base as v1.0 (OpenWrt 6.18 /

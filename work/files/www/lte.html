@@ -25,7 +25,7 @@ code,pre{background:#0a0f16;border:1px solid var(--line);border-radius:8px;paddi
 <div class="panel"><div class="row"><span class="badge" id="lte-badge">LTE: …</span><span class="badge" id="pin-badge">SIM: …</span><span id="lte-ip"></span></div></div>
 
 <h2>Mobile status &amp; signal</h2>
-<div class="panel"><button id="refresh-modem">Refresh signal / SIM / SMS</button><div class="note">Page opens with cached status (no PPP pause). Click Refresh only when fresh AT/SMS/PIN is needed: it pauses PPP briefly (~5–15 s), then redials directly without resetting the modem. The LTE badge above polls without pausing.</div><pre id="lteinfo">Click Refresh to read live AT status / SMS inbox</pre><div class="note" id="lte-updated"></div></div>
+<div class="panel"><button id="refresh-modem">Refresh signal / SIM / SMS</button><div class="note">Page opens with cached status (no PPP pause). Click Refresh only when fresh AT/SMS/PIN is needed: it pauses PPP once (~5–15 s) and reconnects automatically. The LTE badge above polls without pausing.</div><pre id="lteinfo">Click Refresh to read live AT status / SMS inbox</pre><div class="note" id="lte-updated"></div></div>
 
 <h2>APN &amp; connection</h2>
 <div class="panel">
@@ -44,6 +44,14 @@ code,pre{background:#0a0f16;border:1px solid var(--line);border-radius:8px;paddi
 <script>
 const j = async (q) => (await fetch('/cgi-bin/g416?' + q, {cache:'no-store'})).json();
 const esc = (s) => String(s||'').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+let busy = false;
+function setBusy(b){
+  busy = b;
+  for (const id of ['refresh-modem','save-apn','restart-lte','unlock-pin']) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = b;
+  }
+}
 async function refresh(){
   try { const d = await j('stat');
     document.getElementById('lte-badge').textContent = 'LTE: ' + (d.lte==='up'?'UP':'down');
@@ -53,30 +61,60 @@ async function refresh(){
   } catch(e){}
 }
 async function refreshModem(){
-  document.getElementById('lteinfo').textContent = 'reading modem (PPP paused briefly)…';
-  try { const d = await j('lteinfo');
-    document.getElementById('pin-badge').textContent = (d.cpin || 'SIM: unknown').replace('+CPIN: ','SIM: ');
-    document.getElementById('lteinfo').textContent =
-      'APN config : ' + (d.apn||'') + '\n' +
-      'Signal     : ' + (d.csq||'n/a') + '\n' +
-      'EPS reg.   : ' + (d.cereg||'n/a') + '\n' +
-      'Operator   : ' + (d.cops||'n/a') + '\n' +
-      'PDP ctx    : ' + (d.cgdcont||'n/a') + '\n' +
-      'Servingcell: ' + (d.qeng||'n/a (no QENG on this modem)');
-  } catch(e){ document.getElementById('lteinfo').textContent = 'AT status failed: ' + e; }
-  try { const d = await j('sms'); document.getElementById('sms').textContent = d.sms || '(no messages)'; }
-  catch(e){ document.getElementById('sms').textContent = 'SMS inbox failed: ' + e; }
+  if (busy) return;
+  setBusy(true);
+  document.getElementById('lteinfo').textContent = 'reading modem (PPP paused briefly, reconnecting)…';
+  try {
+    const d = await j('modem');
+    if (d.ok === false) {
+      const why = (d.error === 'busy') ? 'another refresh/reconnect is already in progress — try again shortly'
+                : 'modem is restarting — try again shortly';
+      document.getElementById('lteinfo').textContent = 'AT status unavailable: ' + why;
+      document.getElementById('sms').textContent = 'SMS inbox unavailable';
+    } else {
+      document.getElementById('pin-badge').textContent = (d.cpin || 'SIM: unknown').replace('+CPIN: ','SIM: ');
+      document.getElementById('lteinfo').textContent =
+        'APN config : ' + (d.apn||'') + '\n' +
+        'Signal     : ' + (d.csq||'n/a') + '\n' +
+        'EPS reg.   : ' + (d.cereg||'n/a') + '\n' +
+        'Operator   : ' + (d.cops||'n/a') + '\n' +
+        'PDP ctx    : ' + (d.cgdcont||'n/a') + '\n' +
+        'Servingcell: ' + (d.qeng||'n/a (no QENG on this modem)');
+      document.getElementById('sms').textContent = d.sms || '(no messages)';
+    }
+  } catch(e){
+    document.getElementById('lteinfo').textContent = 'AT status failed: ' + e;
+    document.getElementById('sms').textContent = 'SMS inbox failed: ' + e;
+  }
   document.getElementById('lte-updated').textContent = 'Last checked: ' + new Date().toLocaleTimeString();
+  setBusy(false);
+  refresh();
 }
 document.getElementById('refresh-modem').onclick = refreshModem;
 document.getElementById('save-apn').onclick = async () => {
-  const a = encodeURIComponent(document.getElementById('apn').value.trim());
-  await j('apn=' + a); await refresh();
+  if (busy) return;
+  setBusy(true);
+  try {
+    const a = encodeURIComponent(document.getElementById('apn').value.trim());
+    await j('apn=' + a);
+  } catch(e){}
+  setBusy(false); refresh();
 };
-document.getElementById('restart-lte').onclick = async () => { await j('lte=restart'); await refresh(); };
+document.getElementById('restart-lte').onclick = async () => {
+  if (busy) return;
+  setBusy(true);
+  try { await j('lte=restart'); } catch(e){}
+  setBusy(false); refresh();
+};
 document.getElementById('unlock-pin').onclick = async () => {
-  const p = encodeURIComponent(document.getElementById('pin').value.trim());
-  await j('pin=' + p); document.getElementById('pin').value=''; await refresh();
+  if (busy) return;
+  setBusy(true);
+  try {
+    const p = encodeURIComponent(document.getElementById('pin').value.trim());
+    await j('pin=' + p);
+    document.getElementById('pin').value='';
+  } catch(e){}
+  setBusy(false); refresh();
 };
 refresh();
 setInterval(() => { j('stat').then(d => {

@@ -1,4 +1,4 @@
-# Installing v1.1 from D-Link stock firmware (G416 A1)
+# Installing v1.2 from D-Link stock firmware (G416 A1)
 
 **Short answer: you cannot flash the `.bin` through the stock D-Link web UI.**
 The stock firmware only accepts vendor-signed images, so the normal "Upload Firmware"
@@ -10,7 +10,7 @@ If you are not comfortable soldering a 4-pin header and using a USB-TTL adapter,
 ask someone who is — a wrong voltage or swapped wire can permanently damage the board.
 
 **Before you start — 5-point checklist**
-1. Both v1.1 files downloaded and SHA-256 checked against `SHA256SUMS`.
+1. Both v1.2 files downloaded and SHA-256 checked against `SHA256SUMS`.
 2. USB-TTL set to **3.3 V** and **115200 8N1** (never 5 V on the header).
 3. TX/RX crossed, GND common, VCC left unconnected unless confirmed 3.3 V.
 4. A working TFTP server on `192.168.1.x` with the stage1 initramfs file ready.
@@ -30,9 +30,9 @@ ask someone who is — a wrong voltage or swapped wire can permanently damage th
 ![USB-TTL to J2 wiring](../images/uart-wiring.svg)
   Do **not** feed 5 V into VCC; VCC can usually be left unconnected if the board is powered by its own supply.
 * A PC with a TFTP server (e.g. `tftpd-hpa` on Linux, or Tftpd64 on Windows) on `192.168.1.x`,
-  and both v1.1 files from `releases/`:
-  * `openwrt-6.18.71-rtl960x-dlink_g416-a1-initramfs-stage1-v1.1.bin` (temporary RAM OS)
-  * `openwrt-6.18.71-rtl960x-dlink_g416-a1-squashfs-sysupgrade-v1.1.bin` (the real image)
+  and both v1.2 files from `releases/`:
+  * `openwrt-6.18.71-rtl960x-dlink_g416-a1-initramfs-stage1-v1.2.bin` (temporary RAM OS)
+  * `openwrt-6.18.71-rtl960x-dlink_g416-a1-squashfs-sysupgrade-v1.2.bin` (the real image)
   * verify both against `SHA256SUMS` before starting.
 
 ## The process (overview)
@@ -48,7 +48,7 @@ ask someone who is — a wrong voltage or swapped wire can permanently damage th
    here, just power-cycle; the stock firmware is still intact.
 3. Once the RAM OS shell is up, transfer the **sysupgrade `.bin`** to `/tmp/` on the router
    (TFTP from the RAM OS or via a temporary Ethernet interface) and verify its SHA-256.
-4. Run `sysupgrade -n -F /tmp/<sysupgrade-v1.1.bin>`.
+4. Run `sysupgrade -n -F /tmp/<sysupgrade-v1.2.bin>`.
    The device's `/lib/upgrade/g416.sh` writes **only Bank 0** (`ubi_k0` kernel, `ubi_r0` rootfs,
    `rootfs_data` overlay) with SHA-256 readback, and sets `sw_tryactive=0` for a trial boot.
    It never writes U-Boot or OEM Bank 1.

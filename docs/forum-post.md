@@ -1,9 +1,9 @@
-# Current OpenWrt 6.18 for the D-Link G416 A1 (RTL9607C / 4G LTE) — v1.1
+# Current OpenWrt 6.18 for the D-Link G416 A1 (RTL9607C / 4G LTE) — v1.2
 
 ![D-Link G416 running OpenWrt](https://raw.githubusercontent.com/ImAthanasia/G416-OpenWrt/main/images/logo-g416.svg)
 
 **Repo:** https://github.com/imathanasia/G416-OpenWrt
-**Release (v1.1):** https://github.com/imathanasia/G416-OpenWrt/releases/tag/v1.1
+**Release (v1.2):** https://github.com/imathanasia/G416-OpenWrt/releases/tag/v1.2
 Project and packaging by [@ImAthanasia](https://github.com/ImAthanasia).
 
 I rebuilt current OpenWrt for the **D-Link G416 A1** ("Eagle Pro AI AX1500 4G"), a Realtek
@@ -16,6 +16,12 @@ cycle → modem reset) and backoff, background LTE boot, faster boot (preinit 2 
 firmware load, `-mtune=interaptiv`), Wi-Fi reliability patches, `/mnt/data` auto-mount baked into
 fstab, hardened tinyproxy defaults, extended CLI menu, and AT-cache/cache-age fixes. Full list in
 [`CHANGELOG.md`](https://github.com/imathanasia/G416-OpenWrt/blob/main/CHANGELOG.md).
+
+**v1.2 update (2027-01-02):** security package bumps (procd, ustream-ssl, iwinfo) from the
+December OpenWrt advisories; further LTE manual Refresh/Reconnect hardening (single combined
+modem query, immediate-busy lock, clean PPP/chat teardown, throttled USB-modem reset, IPv4-only
+4-endpoint data checks with direct-IP fallback, attempt-based watchdog backoff + 10-minute
+stable reset); RTL9607 thermal sign-extension fix and clk-rtl83xx error-path fix.
 
 ## Hardware (from `/proc/cpuinfo`, `/proc/mtd`, `iw`, `lsusb`)
 

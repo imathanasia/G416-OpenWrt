@@ -5,16 +5,17 @@
 **Project and packaging: [@ImAthanasia](https://github.com/ImAthanasia).**
 **Start here: [what this router can do now](docs/use-cases.md) — the feature list and real-world scenarios.**
 
-**v1.1 public release.** A working OpenWrt build for the **D-Link G416 A1** (RTL9607C / RTL8198D, 128 MB SPI-NAND, 4G LTE).
+**v1.2 public release.** A working OpenWrt build for the **D-Link G416 A1** (RTL9607C / RTL8198D, 128 MB SPI-NAND, 4G LTE).
 It boots as a complete router out of the box: LAN `192.168.1.1/24` with DHCP, LTE dial-up on any SIM
 (APN auto-detected from the SIM's MCC/MNC, fallback `internet`), 2.4 + 5 GHz Wi-Fi, Adblock, LuCI,
 and a friendly local dashboard.
 Every number on this page was read from a real unit.
 
-**New in v1.1:** self-healing LTE watchdog with layered recovery, faster boot (early init
-release, ~6.5 s earlier 5 GHz firmware load, `-mtune=interaptiv`), Wi-Fi driver reliability fixes,
-`/mnt/data` auto-mount baked in, hardened tinyproxy defaults, extended CLI menu, and audit fixes
-for the AT cache / cache age. See [`CHANGELOG.md`](CHANGELOG.md).
+**New in v1.2:** security bumps for procd, ustream-ssl and iwinfo (OpenWrt advisories
+2026-12-13/19), hardened LTE manual Refresh/Reconnect and watchdog recovery (single combined
+modem query, immediate-busy locking, clean PPP/chat teardown, throttled USB-modem reset,
+IPv4-only/4-endpoint data checks with direct-IP fallback, attempt-based backoff), and RTL9607
+thermal sign-extension + clock error-path fixes. See [`CHANGELOG.md`](CHANGELOG.md).
 
 ![OpenWrt](images/badges/openwrt.svg)
 ![kernel](images/badges/kernel.svg)

@@ -28,12 +28,13 @@ acquire_lock() {
 				rm -rf "$LOCK"
 				continue
 			fi
-		elif [ "$n" -gt 10 ]; then
+			return 1
+		fi
+		n=$((n + 1))
+		if [ "$n" -ge 3 ]; then
 			rm -rf "$LOCK"
 			continue
 		fi
-		n=$((n + 1))
-		[ "$n" -ge 60 ] && return 1
 		sleep 1
 	done
 	echo $$ > "$LOCK/pid"
@@ -50,6 +51,17 @@ wait_tty() {
 		i=$((i + 1))
 	done
 	return 1
+}
+
+at_ok() {
+	timeout 3 sms_tool -D -t 2 -d /dev/ttyUSB0 at AT 2>/dev/null | grep -q OK
+}
+
+usb_modem_reset() {
+	[ -x /usr/bin/usbreset ] || return 1
+	timeout 8 /usr/bin/usbreset 2c7c:6004 >/dev/null 2>&1 || return 1
+	sleep 2
+	return 0
 }
 
 wait_at_ok() {
@@ -84,13 +96,15 @@ select_plmn() {
 }
 
 stop_pppd() {
-	killall pppd 2>/dev/null
 	local n=0
-	while [ "$n" -lt 5 ] && pidof pppd >/dev/null 2>&1; do
+	killall pppd 2>/dev/null || true
+	killall chat 2>/dev/null || true
+	while [ "$n" -lt 8 ] && pidof pppd >/dev/null 2>&1; do
 		sleep 1
 		n=$((n + 1))
 	done
 	killall -9 pppd 2>/dev/null || true
+	killall -9 chat 2>/dev/null || true
 	rm -f /var/lock/LCK..ttyUSB0
 }
 
@@ -112,8 +126,10 @@ wait_inet() {
 }
 
 data_ok() {
-	wget -q -O /dev/null -T 8 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null && return 0
-	wget -q -O /dev/null -T 8 http://detectportal.firefox.com/success.txt 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 8 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 8 http://detectportal.firefox.com/success.txt 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 8 http://cp.cloudflare.com/generate_204 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 6 http://1.1.1.1/ 2>/dev/null && return 0
 	return 1
 }
 
@@ -163,6 +179,10 @@ start() {
 	trap 'release_lock' 0
 	logev "start requested"
 
+	# End any existing PPP/chat before touching AT; otherwise AT commands hit a
+	# busy tty and recovery spends 1-2 minutes waiting while PPP is still up.
+	stop_pppd
+
 	if ! wait_tty 180; then
 		logev "no /dev/ttyUSB0 after 180s"
 		return 1
@@ -173,8 +193,25 @@ start() {
 		""|*[!A-Za-z0-9._-]*) apn="auto" ;;
 	esac
 
-	if ! wait_at_ok 40; then
+	if ! wait_at_ok 8; then
 		logev "modem AT not ready after enumeration"
+		if take_slot usbreset 120; then
+			logev "resetting modem USB (2c7c:6004)"
+			usb_modem_reset || true
+			i=0
+			while [ "$i" -lt 15 ] && [ -e /dev/ttyUSB0 ]; do
+				sleep 1
+				i=$((i + 1))
+			done
+			wait_tty 60 || logev "no /dev/ttyUSB0 after USB reset"
+			if ! wait_at_ok 20; then
+				logev "modem AT still not ready after USB reset"
+				return 1
+			fi
+		else
+			logev "modem USB reset throttled; cannot reach AT"
+			return 1
+		fi
 	fi
 
 	imsi="$(timeout 3 sms_tool -t 2 -d /dev/ttyUSB0 at 'AT+CIMI' 2>/dev/null | tr -dc '0-9' || true)"
@@ -309,6 +346,10 @@ start() {
 	done
 	logev "LTE data OK"
 	return 0
+}
+
+restart() {
+	start "$@"
 }
 
 stop() {

@@ -4,42 +4,195 @@ Q=${QUERY_STRING:-}
 Q=${Q%%&[0-9]*}
 jsonstr() { printf '%s' "$1" | tr '\r\n' '  ' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
-modem_query() {
-	LOCK=/var/lock/g416_lte.lock
-	n=0
-	while ! mkdir "$LOCK" 2>/dev/null; do
-		if [ -f "$LOCK/pid" ]; then
-			p=$(cat "$LOCK/pid" 2>/dev/null)
-			if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
-				rm -rf "$LOCK"
-				continue
+LOCK_DIR=/var/lock/g416_lte.lock
+MQ_RC=/tmp/g416_mq.rc
+
+lock_held() {
+	[ -d "$LOCK_DIR" ] || return 1
+	if [ -f "$LOCK_DIR/pid" ]; then
+		p=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+		if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+			return 0
+		fi
+		rm -rf "$LOCK_DIR" 2>/dev/null || true
+		return 1
+	fi
+	return 0
+}
+
+acquire_modem_lock() {
+	local try=0
+	while [ "$try" -lt 2 ]; do
+		if mkdir "$LOCK_DIR" 2>/dev/null; then
+			echo $$ > "$LOCK_DIR/pid"
+			return 0
+		fi
+		if [ -f "$LOCK_DIR/pid" ]; then
+			p=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+			if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+				return 1
 			fi
-		elif [ "$n" -gt 10 ]; then
-			rm -rf "$LOCK"
+			rm -rf "$LOCK_DIR"
 			continue
 		fi
-		n=$((n + 1))
-		[ "$n" -ge 45 ] && return 1
 		sleep 1
+		try=$((try + 1))
 	done
-	echo $$ > "$LOCK/pid"
+	rm -rf "$LOCK_DIR" 2>/dev/null || true
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo $$ > "$LOCK_DIR/pid"
+		return 0
+	fi
+	return 1
+}
+
+at_ready() {
+	timeout 3 sms_tool -D -t 2 -d /dev/ttyUSB0 at AT 2>/dev/null | grep -q OK
+}
+
+stop_pppd_cgi() {
+	local n=0
 	killall pppd 2>/dev/null || true
-	n=0
-	while pidof pppd >/dev/null 2>&1 && [ "$n" -lt 6 ]; do
+	killall chat 2>/dev/null || true
+	while pidof pppd >/dev/null 2>&1 && [ "$n" -lt 8 ]; do
 		sleep 1
 		n=$((n + 1))
 	done
+	killall -9 pppd 2>/dev/null || true
+	killall -9 chat 2>/dev/null || true
 	rm -f /var/lock/LCK..ttyUSB0
-	sleep 1
-	timeout 15 "$@" 2>/dev/null || true
+}
+
+wait_at_ready() {
+	local tries="${1:-12}" i=0
+	while [ "$i" -lt "$tries" ]; do
+		if at_ready; then return 0; fi
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+ppp_healthy() {
+	pidof pppd >/dev/null 2>&1 || return 1
+	ip -4 addr show dev ppp0 2>/dev/null | grep -q 'inet ' || return 1
+	ip route show default 2>/dev/null | grep -q 'dev ppp0' || return 1
+	return 0
+}
+
+cache_get() { grep -a "^$1=" /tmp/g416_modem.cache 2>/dev/null | head -1 | cut -d= -f2- || true; }
+
+uptime_sec() { cut -d. -f1 /proc/uptime 2>/dev/null || echo 0; }
+
+mark_query_fresh() { uptime_sec > /tmp/g416_modem.last 2>/dev/null || true; }
+
+modem_age() {
+	local up last
+	up=$(uptime_sec)
+	last=$(cat /tmp/g416_modem.last 2>/dev/null || echo 0)
+	case "$last" in ''|*[!0-9]*) last=0 ;; esac
+	echo $((up - last))
+}
+
+save_at_cache() {
+	local at="$1" apn="$2"
+	{
+		echo "ts=$(uptime_sec)"
+		printf 'apn_effective=%s\n' "$apn"
+		printf 'csq=%s\n' "$(printf '%s\n' "$at" | grep '+CSQ:' | head -1 | tr -d '\r' || true)"
+		printf 'cereg=%s\n' "$(printf '%s\n' "$at" | grep '+CEREG:' | head -1 | tr -d '\r' || true)"
+		printf 'cops=%s\n' "$(printf '%s\n' "$at" | grep '+COPS:' | head -1 | tr -d '\r' || true)"
+		printf 'cpin=%s\n' "$(printf '%s\n' "$at" | grep '+CPIN:' | head -1 | tr -d '\r' || true)"
+		printf 'cgdcont=%s\n' "$(printf '%s\n' "$at" | grep '+CGDCONT: 1,' | head -1 | tr -d '\r' || true)"
+		printf 'qeng=%s\n' "$(printf '%s\n' "$at" | grep '+QENG:' | head -1 | tr -d '\r' || true)"
+	} > /tmp/g416_modem.cache
+}
+
+save_sms_cache() {
+	local raw="$1" cnt
+	cnt=$(printf '%s' "$raw" | grep -c '"index"' || true)
+	printf '%s' "$raw" > /tmp/g416_sms.raw
+	printf '%s\n%s\n' "$(date +%s)" "$cnt" > /tmp/g416_sms.cache
+}
+
+emit_modem_json() {
+	local cached="${1:-0}" apn csq cereg cops cpin cgdcont qeng sms cnt
+	apn=$(uci -q get g416_lte.settings.apn 2>/dev/null || echo internet)
+	csq=$(cache_get csq)
+	cereg=$(cache_get cereg)
+	cops=$(cache_get cops)
+	cpin=$(cache_get cpin)
+	cgdcont=$(cache_get cgdcont)
+	qeng=$(cache_get qeng)
+	sms=$(cat /tmp/g416_sms.raw 2>/dev/null || true)
+	cnt=$(printf '%s' "$sms" | grep -c '"index"' || true)
+	printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+	printf '{"ok":true,"cached":%s,"apn":"%s","csq":"%s","cereg":"%s","cops":"%s","cpin":"%s","cgdcont":"%s","qeng":"%s","count":%s,"sms":"%s"}' \
+		"$cached" "$(jsonstr "$apn")" "$(jsonstr "$csq")" "$(jsonstr "$cereg")" "$(jsonstr "$cops")" \
+		"$(jsonstr "$cpin")" "$(jsonstr "$cgdcont")" "$(jsonstr "$qeng")" "$cnt" "$(jsonstr "$sms")"
+}
+
+emit_sms_json() {
+	local cached="${1:-0}" sms cnt
+	sms=$(cat /tmp/g416_sms.raw 2>/dev/null || true)
+	cnt=$(printf '%s' "$sms" | grep -c '"index"' || true)
+	printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+	printf '{"ok":true,"cached":%s,"count":%s,"sms":"%s"}' "$cached" "$cnt" "$(jsonstr "$sms")"
+}
+
+modem_query() {
+	if ! acquire_modem_lock; then
+		echo busy > "$MQ_RC"
+		return 0
+	fi
+	stop_pppd_cgi
+	if ! wait_at_ready 10; then
+		rm -rf "$LOCK_DIR"
+		logger -t g416_cgi "modem AT not ready after PPP pause; triggering LTE start"
+		setsid /etc/init.d/g416_lte start >/dev/null 2>&1 </dev/null &
+		echo recover > "$MQ_RC"
+		return 0
+	fi
+	timeout 20 "$@" 2>/dev/null || true
+	ok=0
 	if [ -s /tmp/g416_chat ]; then
 		setsid /usr/sbin/pppd /dev/ttyUSB0 file /etc/ppp/options-g416 \
 			connect '/usr/sbin/chat -v -f /tmp/g416_chat' \
 			>/dev/null 2>&1 </dev/null &
-	else
-		setsid /etc/init.d/g416_lte start >/dev/null 2>&1 </dev/null &
+		i=0
+		while [ "$i" -lt 15 ]; do
+			if ip -4 addr show dev ppp0 2>/dev/null | grep -q 'inet ' && ip route show default 2>/dev/null | grep -q 'dev ppp0'; then
+				ok=1
+				break
+			fi
+			if ! pidof pppd >/dev/null 2>&1; then
+				break
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
 	fi
-	rm -rf "$LOCK"
+	rm -rf "$LOCK_DIR"
+	if [ "$ok" = 1 ]; then
+		echo ok > "$MQ_RC"
+	else
+		logger -t g416_cgi "modem query pppd restart failed; triggering LTE start"
+		setsid /etc/init.d/g416_lte start >/dev/null 2>&1 </dev/null &
+		echo recover > "$MQ_RC"
+	fi
+	return 0
+}
+
+launch_lte_start() {
+	if lock_held; then
+		return 1
+	fi
+	setsid /etc/init.d/g416_lte start >/dev/null 2>&1 </dev/null &
+	return 0
+}
+
+queue_lte_start() {
+	setsid sh -c 'i=0; while [ -d /var/lock/g416_lte.lock ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done; /etc/init.d/g416_lte start' >/dev/null 2>&1 </dev/null &
 }
 
 cache_get() { grep -a "^$1=" /tmp/g416_modem.cache 2>/dev/null | head -1 | cut -d= -f2- || true; }
@@ -105,44 +258,59 @@ case "$Q" in
       "$(jsonstr "$OPERATOR")" "$(jsonstr "$CSQ")" "$BARS" "$(jsonstr "$RSRP")" "$(jsonstr "$CPIN")" \
       "$(jsonstr "$CEREG")" "$(jsonstr "$QENG")" "$CAGE" "$RXB" "$TXB" "$RXP" "$TXP" "$RADIOS" "$CLIENTS"
     ;;
-  lteinfo)
+  modem|lteinfo)
+    if ppp_healthy; then
+      AGE=$(modem_age)
+      if [ "$AGE" -ge 0 ] && [ "$AGE" -lt 8 ] && [ -f /tmp/g416_modem.cache ] && [ -f /tmp/g416_sms.raw ]; then
+        emit_modem_json 1
+        exit 0
+      fi
+    fi
     OUT=$(modem_query sh -c '
-      sms_tool -t 3 -d /dev/ttyUSB0 at AT+CSQ
-      sms_tool -t 3 -d /dev/ttyUSB0 at AT+CEREG?
-      sms_tool -t 3 -d /dev/ttyUSB0 at AT+COPS?
-      sms_tool -t 3 -d /dev/ttyUSB0 at AT+CPIN?
-      sms_tool -t 3 -d /dev/ttyUSB0 at AT+CGDCONT?
-      sms_tool -t 3 -d /dev/ttyUSB0 at AT+QENG="servingcell"
+      sms_tool -t 4 -d /dev/ttyUSB0 at AT+CSQ
+      sms_tool -t 4 -d /dev/ttyUSB0 at AT+CEREG?
+      sms_tool -t 4 -d /dev/ttyUSB0 at AT+COPS?
+      sms_tool -t 4 -d /dev/ttyUSB0 at AT+CPIN?
+      sms_tool -t 4 -d /dev/ttyUSB0 at AT+CGDCONT?
+      sms_tool -t 4 -d /dev/ttyUSB0 at AT+QENG="servingcell"
+      echo "--SMS--"
+      sms_tool -t 5 -d /dev/ttyUSB0 recv -j
     ' || true)
-    CSQ=$(printf '%s\n' "$OUT" | grep '+CSQ:' | head -1 || true)
-    CEREG=$(printf '%s\n' "$OUT" | grep '+CEREG:' | head -1 || true)
-    COPS=$(printf '%s\n' "$OUT" | grep '+COPS:' | head -1 || true)
-    CPIN=$(printf '%s\n' "$OUT" | grep '+CPIN:' | head -1 || true)
-    CGDCONT=$(printf '%s\n' "$OUT" | grep '+CGDCONT: 1,' | head -1 || true)
-    QENG=$(printf '%s\n' "$OUT" | grep '+QENG:' | head -1 || true)
+    MQ=$(cat "$MQ_RC" 2>/dev/null || echo fail)
+    if [ "$MQ" = busy ] || [ "$MQ" = recover ]; then
+      printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+      printf '{"ok":false,"error":"modem %s"}' "$MQ"
+      exit 0
+    fi
+    printf '%s' "$OUT" > /tmp/g416_mq.raw
+    AT=$(printf '%s\n' "$OUT" | awk '/^--SMS--$/{exit} {print}')
+    SMS=$(printf '%s\n' "$OUT" | awk 'f{print} /^--SMS--$/{f=1}')
     APN=$(uci -q get g416_lte.settings.apn 2>/dev/null || echo internet)
-    {
-      echo "ts=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)"
-      printf 'csq=%s\n' "$(printf '%s' "$CSQ" | tr -d '\r')"
-      printf 'cereg=%s\n' "$(printf '%s' "$CEREG" | tr -d '\r')"
-      printf 'cops=%s\n' "$(printf '%s' "$COPS" | tr -d '\r')"
-      printf 'cpin=%s\n' "$(printf '%s' "$CPIN" | tr -d '\r')"
-      printf 'cgdcont=%s\n' "$(printf '%s' "$CGDCONT" | tr -d '\r')"
-      printf 'qeng=%s\n' "$(printf '%s' "$QENG" | tr -d '\r')"
-    } > /tmp/g416_modem.cache
+    save_at_cache "$AT" "$APN"
+    save_sms_cache "$SMS"
+    mark_query_fresh
     /usr/bin/g416-led-status 2>/dev/null || true
-    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
-    printf '{"apn":"%s","csq":"%s","cereg":"%s","cops":"%s","cpin":"%s","cgdcont":"%s","qeng":"%s"}' \
-      "$(jsonstr "$APN")" "$(jsonstr "$CSQ")" "$(jsonstr "$CEREG")" "$(jsonstr "$COPS")" \
-      "$(jsonstr "$CPIN")" "$(jsonstr "$CGDCONT")" "$(jsonstr "$QENG")"
+    emit_modem_json 0
     ;;
   sms)
+    if ppp_healthy; then
+      AGE=$(modem_age)
+      if [ "$AGE" -ge 0 ] && [ "$AGE" -lt 10 ] && [ -f /tmp/g416_sms.raw ]; then
+        emit_sms_json 1
+        exit 0
+      fi
+    fi
     RAW=$(modem_query sms_tool -t 5 -d /dev/ttyUSB0 recv -j || true)
-    CNT=$(printf '%s' "$RAW" | grep -c '"index"' || true)
-    printf '%s\n%s\n' "$(date +%s)" "$CNT" > /tmp/g416_sms.cache
+    MQ=$(cat "$MQ_RC" 2>/dev/null || echo fail)
+    if [ "$MQ" = busy ] || [ "$MQ" = recover ]; then
+      printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+      printf '{"ok":false,"error":"modem %s"}' "$MQ"
+      exit 0
+    fi
+    save_sms_cache "$RAW"
+    mark_query_fresh
     /usr/bin/g416-led-status 2>/dev/null || true
-    printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
-    printf '{"count":%s,"sms":"%s"}' "$CNT" "$(jsonstr "$RAW")"
+    emit_sms_json 0
     ;;
   apn=*)
     APN=${Q#apn=}
@@ -152,8 +320,8 @@ case "$Q" in
       *)
         uci set g416_lte.settings.apn="$APN"
         uci commit g416_lte
-        /etc/init.d/g416_lte restart >/dev/null 2>&1 || /etc/init.d/g416_lte start >/dev/null 2>&1 || true
-        printf 'Content-Type: application/json\r\n\r\n{"ok":true,"apn":"%s"}' "$(jsonstr "$APN")" ;;
+        queue_lte_start
+        printf 'Content-Type: application/json\r\n\r\n{"ok":true,"apn":"%s","restarting":true}' "$(jsonstr "$APN")" ;;
     esac
     ;;
   egress)
@@ -171,8 +339,12 @@ case "$Q" in
       "$(jsonstr "$PX_ENABLED")" "$PX_RUNNING" "$(jsonstr "$PX_PORT")" "$PX_STRIP"
     ;;
   lte=restart)
-    /etc/init.d/g416_lte restart >/dev/null 2>&1 || /etc/init.d/g416_lte start >/dev/null 2>&1 || true
-    printf 'Content-Type: application/json\r\n\r\n{"ok":true}' ;;
+    if launch_lte_start; then
+      printf 'Content-Type: application/json\r\n\r\n{"ok":true}'
+    else
+      printf 'Content-Type: application/json\r\n\r\n{"ok":true,"busy":true}'
+    fi
+    ;;
   pin=*)
     PIN=${Q#pin=}
     case "$PIN" in
@@ -180,7 +352,12 @@ case "$Q" in
         printf 'Content-Type: application/json\r\n\r\n{"ok":false,"error":"PIN must be digits"}' ;;
       *)
         OUT=$(modem_query sms_tool -t 5 -d /dev/ttyUSB0 at "AT+CPIN=\"$PIN\"" || true)
-        printf 'Content-Type: application/json\r\n\r\n{"ok":true,"out":"%s"}' "$(jsonstr "$OUT")" ;;
+        MQ=$(cat "$MQ_RC" 2>/dev/null || echo fail)
+        if [ "$MQ" = busy ] || [ "$MQ" = recover ]; then
+          printf 'Content-Type: application/json\r\n\r\n{"ok":false,"error":"modem %s"}' "$MQ"
+        else
+          printf 'Content-Type: application/json\r\n\r\n{"ok":true,"out":"%s"}' "$(jsonstr "$OUT")"
+        fi ;;
     esac
     ;;
   *)

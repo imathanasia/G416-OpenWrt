@@ -5,6 +5,7 @@ LOCK=/var/lock/g416_lte.lock
 LOG=/mnt/data/logs/lte-events.log
 FAILS=/tmp/g416_lte.wd.fails
 NEXT=/tmp/g416_lte.wd.next
+STABLE=/tmp/g416_lte.wd.stable
 
 logev() {
 	logger -t g416_lte_watchdog "$*"
@@ -13,8 +14,10 @@ logev() {
 }
 
 link_data_ok() {
-	wget -q -O /dev/null -T 8 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null && return 0
-	wget -q -O /dev/null -T 8 http://detectportal.firefox.com/success.txt 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 8 http://connectivitycheck.gstatic.com/generate_204 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 8 http://detectportal.firefox.com/success.txt 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 8 http://cp.cloudflare.com/generate_204 2>/dev/null && return 0
+	wget -q -4 --no-proxy -O /dev/null -T 6 http://1.1.1.1/ 2>/dev/null && return 0
 	return 1
 }
 
@@ -32,22 +35,30 @@ status_line() {
 }
 
 trigger_recovery() {
-	local fails now next delay
+	local fails now next delay stable
 	fails=$(cat "$FAILS" 2>/dev/null || echo 0)
 	now=$(date +%s)
+	stable=$(cat "$STABLE" 2>/dev/null || echo 0)
+	if [ "$stable" -gt 0 ] && [ $((now - stable)) -ge 600 ]; then
+		fails=0
+		echo 0 > "$FAILS"
+		echo 0 > "$NEXT"
+		rm -f "$STABLE"
+	fi
 	next=$(cat "$NEXT" 2>/dev/null || echo 0)
 	if [ "$now" -lt "$next" ]; then
 		logev "recovery deferred ($((next - now))s remaining after $fails failed attempts)"
 		return 0
 	fi
-	logev "triggering LTE recovery (previous failures=$fails)"
+	fails=$((fails + 1))
+	logev "triggering LTE recovery (attempt $fails)"
 	if /etc/init.d/g416_lte start >/dev/null 2>&1; then
-		echo 0 > "$FAILS"
+		echo "$fails" > "$FAILS"
 		echo 0 > "$NEXT"
-		logev "recovery succeeded"
+		echo "$now" > "$STABLE"
+		logev "recovery succeeded (attempt $fails)"
 		return 0
 	fi
-	fails=$((fails + 1))
 	echo "$fails" > "$FAILS"
 	case "$fails" in
 		1) delay=60 ;;
@@ -58,6 +69,7 @@ trigger_recovery() {
 		*) delay=3600 ;;
 	esac
 	echo $(( $(date +%s) + delay )) > "$NEXT"
+	rm -f "$STABLE"
 	logev "recovery failed; next attempt in ${delay}s"
 	return 1
 }
@@ -108,6 +120,15 @@ while :; do
 	if [ "$tick" -eq 1 ] || [ $((tick % 4)) -eq 0 ]; then
 		if link_data_ok; then
 			bad_data=0
+			if [ -f "$STABLE" ]; then
+				stable=$(cat "$STABLE" 2>/dev/null || echo 0)
+				if [ "$stable" -gt 0 ] && [ $(( $(date +%s) - stable )) -ge 600 ]; then
+					echo 0 > "$FAILS"
+					echo 0 > "$NEXT"
+					rm -f "$STABLE"
+					logev "link stable 10 min; recovery counters reset"
+				fi
+			fi
 		else
 			bad_data=$((bad_data + 1))
 			logev "data check failed while ppp0 up ($bad_data/2)"
